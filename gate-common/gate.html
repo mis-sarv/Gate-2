@@ -1492,6 +1492,19 @@
                     </div>
 
                     <div id="smpFields" class="hidden space-y-3.5">
+                        <div class="grid grid-cols-2 gap-3">
+                            <div>
+                                <label class="block text-[11px] font-bold text-gray-400 uppercase mb-1">Person Name *</label>
+                                <div class="relative">
+                                    <input type="text" id="smpPerson" autocomplete="off" placeholder="Type to search the employee..." class="w-full px-3.5 py-3 bg-gray-100/80 border border-gray-200/80 rounded-xl text-sm font-medium focus:outline-none focus:ring-2 focus:ring-rose-500 focus:bg-white">
+                                    <div id="smpPersonList" class="gate-combo hidden"></div>
+                                </div>
+                            </div>
+                            <div>
+                                <label class="block text-[11px] font-bold text-gray-400 uppercase mb-1">Mobile No *</label>
+                                <input type="tel" id="smpMobile" inputmode="numeric" maxlength="10" oninput="this.value = this.value.replace(/\D/g, '').slice(0, 10)" placeholder="10 digits" class="w-full px-3.5 py-3 bg-gray-100/80 border border-gray-200/80 rounded-xl text-sm font-mono font-bold tracking-wide focus:outline-none focus:ring-2 focus:ring-rose-500 focus:bg-white">
+                            </div>
+                        </div>
                         <div>
                             <div class="flex items-center justify-between mb-1">
                                 <label class="block text-[11px] font-bold text-gray-400 uppercase">Supplier Name *</label>
@@ -1504,19 +1517,9 @@
                                 <div id="smpSupplierList" class="gate-combo hidden"></div>
                             </div>
                         </div>
-                        <div class="grid grid-cols-2 gap-3">
-                            <div>
-                                <label class="block text-[11px] font-bold text-gray-400 uppercase mb-1">Person Name *</label>
-                                <input type="text" id="smpPerson" placeholder="Who brought it" class="w-full px-3.5 py-3 bg-gray-100/80 border border-gray-200/80 rounded-xl text-sm font-medium focus:outline-none focus:ring-2 focus:ring-rose-500 focus:bg-white">
-                            </div>
-                            <div>
-                                <label class="block text-[11px] font-bold text-gray-400 uppercase mb-1">Mobile No *</label>
-                                <input type="tel" id="smpMobile" inputmode="numeric" maxlength="10" oninput="this.value = this.value.replace(/\D/g, '').slice(0, 10)" placeholder="10 digits" class="w-full px-3.5 py-3 bg-gray-100/80 border border-gray-200/80 rounded-xl text-sm font-mono font-bold tracking-wide focus:outline-none focus:ring-2 focus:ring-rose-500 focus:bg-white">
-                            </div>
-                        </div>
                         <div>
-                            <label class="block text-[11px] font-bold text-gray-400 uppercase mb-1">Item / Description</label>
-                            <input type="text" id="smpItem" placeholder="e.g. Fabric sample, machine part..." class="w-full px-3.5 py-3 bg-gray-100/80 border border-gray-200/80 rounded-xl text-sm font-medium focus:outline-none focus:ring-2 focus:ring-rose-500 focus:bg-white">
+                            <label class="block text-[11px] font-bold text-gray-400 uppercase mb-1">Item / Description *</label>
+                            <input type="text" id="smpItem" required placeholder="e.g. Fabric sample, machine part..." class="w-full px-3.5 py-3 bg-gray-100/80 border border-gray-200/80 rounded-xl text-sm font-medium focus:outline-none focus:ring-2 focus:ring-rose-500 focus:bg-white">
                         </div>
 
                         <div class="grid grid-cols-2 gap-3">
@@ -1924,7 +1927,7 @@
                     </div>
                     <i class="fa-solid fa-chevron-right text-blue-500 text-xs"></i>
                 </button>
-                <button type="button" onclick="inwPickType('INWARD NB')" class="ios-btn w-full flex items-center gap-3.5 p-4 bg-indigo-500/10 border border-indigo-500/20 rounded-[20px] text-left">
+                <button type="button" id="inwTypeNbBtn" onclick="inwPickType('INWARD NB')" class="ios-btn w-full flex items-center gap-3.5 p-4 bg-indigo-500/10 border border-indigo-500/20 rounded-[20px] text-left">
                     <div class="w-12 h-12 rounded-2xl bg-indigo-600 text-white flex items-center justify-center text-xl shadow-md shadow-indigo-500/30 shrink-0"><i class="fa-solid fa-file-circle-minus"></i></div>
                     <div class="min-w-0 flex-1">
                         <span class="block text-[13px] font-extrabold text-indigo-800 uppercase tracking-wide">Inward NB</span>
@@ -3746,6 +3749,24 @@
         }
         // Hydra / JCB Supplier Name: the same suppliers / local parties the old dropdown had (allParties), now searchable
         const hydraSupplierOptions = () => allParties().map(p => ({ value: p, sub: '' }));
+        /* Sample / Other > Person Name (2026-12-17): a pick from the Employee Master (gate_masters hosts; GATE_MASTERS_EMP_MOBILE.sql adds its mobile) and the Mobile No.
+           fills itself from it (still editable; an employee with no mobile on file leaves the box empty to type). Two employees of one name show "NAME (EMP CODE)". */
+        function smpEmpOptions() {
+            const list = (GATE_MASTERS.hosts || []).filter(h => h && h.name), count = {};
+            list.forEach(h => { const k = normKey(h.name); count[k] = (count[k] || 0) + 1; });
+            return list.map(h => ({
+                value: count[normKey(h.name)] > 1 && h.empCode ? `${h.name} (${h.empCode})` : h.name,
+                sub: [h.desig, h.dept].filter(Boolean).join(' · ') || (h.empCode || ''),
+                hay: [h.empCode, h.dept, h.desig].filter(Boolean).join(' '),
+                mobile: String(h.mobile || '').replace(/\D/g, '').slice(-10)
+            }));
+        }
+        function smpPersonPicked(val) {
+            const hit = GATE_COMBOS.smpPerson ? GATE_COMBOS.smpPerson.match(val) : null;
+            const mob = document.getElementById('smpMobile'); if (!mob) return;
+            if (hit && /^\d{10}$/.test(hit.mobile || '')) mob.value = hit.mobile;
+            else { mob.value = ''; showIosBanner('This employee has no mobile no. in the Employee Master: type it here.', 'info'); mob.focus(); }
+        }
 
         function initInwardCombos() {
             gateCombo({ inputId: 'inPartyName', listId: 'inPartyList', options: inwardPartyOptions, emptyText: 'No such party. Use Add Party if it is new.', onPick: inwardPartyPicked });
@@ -3760,6 +3781,7 @@
             gsInit();   // 1E UNIVERSAL SEARCH
             gateCombo({ inputId: 'hydraApprover', listId: 'hydraApproverList', options: visHostOptions, emptyText: 'No such ERP user. Only a person with an ERP login can approve a Hydra / JCB.' });
             gateCombo({ inputId: 'smpSupplier', listId: 'smpSupplierList', options: hydraSupplierOptions, emptyText: 'No such supplier. Use Add Party if it is new.' });
+            gateCombo({ inputId: 'smpPerson', listId: 'smpPersonList', options: smpEmpOptions, emptyText: 'No such employee in the Employee Master.', onPick: smpPersonPicked });
             const rn = document.getElementById('inRefNo'), rt = document.getElementById('inRefType');
             if (rn) { rn.addEventListener('input', refDetailSoon); rn.addEventListener('change', loadRefDetail); }
             if (rt) rt.addEventListener('change', () => { document.getElementById('inRefNo').value = ''; clearRefDetail(); });
@@ -4365,10 +4387,13 @@
         function inwOpenNew() {
             document.getElementById('inwTypeInSub').textContent = 'Series ' + GATE_SERIES.IN + '0001 · against PO / PR';
             document.getElementById('inwTypeNbSub').textContent = 'Series ' + GATE_SERIES.INNB + '0001 · your PIN is required';
+            nbCfgLoad(false);   // NB SECTIONS SWITCH: the Admin / MD may have hidden the Inward NB button
+            document.getElementById('inwTypeNbBtn').classList.toggle('hidden', nbHidden());
             document.getElementById('inwTypeModal').classList.remove('hidden');
         }
         function inwCloseTypeModal() { document.getElementById('inwTypeModal').classList.add('hidden'); }
         function inwPickType(t) {
+            if (t === 'INWARD NB' && nbHidden()) { inwCloseTypeModal(); return; }   // hidden by the Admin / MD
             inwCloseTypeModal();
             inwResetType();
             const go = type => { INW_ENTRY_TYPE = type; showView('inwardForm'); };
@@ -6824,6 +6849,39 @@
            slip (DK_LOADED, read from the server): not read yet / not readable = NOT expired (a slip is never lost by a
            network problem). A slip that has a packing slip / waste bill never expires. The server applies the same rule
            (gate_dk_off_) to Packing's Tempo No. list and Waste Sale's Vehicle list. */
+        /* NB SECTIONS SWITCH (2026-12-17, sql/GATE_NB_HIDE_MIGRATION.sql, launcher-gatenb.js): an Admin / MD can HIDE the NB sections for every gate phone from the launcher
+           (the Sarv India logo pressed 5 times + the user's own PIN): 1) New Inward Entry > INWARD NB button, 2) the IN-NB- entries under Inward Status > Out (last 2 days),
+           3) the Reports INNB, PKG-NB and WSG-NB (gate-reports.js asks window.gateNbHidden). Nothing is deleted; default = shown. Read from the server (gate_nb_cfg_get)
+           every 5 minutes at most and kept on the phone for offline use. */
+        var NB_CFG;   // var: the first register paint can run before this line is reached
+        NB_CFG = NB_CFG || readLS(gk('gate2_nb_cfg_v1'), null) || { hidden: false, at: 0 };
+        function nbHidden() { return !!(NB_CFG && NB_CFG.hidden); }
+        window.gateNbHidden = nbHidden;
+        function nbIsNbEntry(e) { return !!e && (inwEntryTypeOf(e) === 'INWARD NB' || String(e.id || '').indexOf(GATE_SERIES.INNB) === 0); }
+        function nbApplyUi() {
+            try { const b = document.getElementById('inwTypeNbBtn'); if (b) b.classList.toggle('hidden', nbHidden()); } catch (e) { }
+            try { if (window.GateReports && document.getElementById('grCatList')) GateReports.paintMenu(); } catch (e) { }
+            try { if (document.getElementById('inwExistList')) renderInwardExisting(); } catch (e) { }
+        }
+        async function nbCfgLoad(force) {
+            if (!force && NB_CFG && NB_CFG.server && Date.now() - (NB_CFG.at || 0) < 5 * 60000) return NB_CFG;
+            if (!force && Date.now() - (nbCfgLoad.lastTry || 0) < 60000) return NB_CFG;   // a failed read is not repeated on every redraw
+            if (!GATE_USER || GATE_OFFLINE || navigator.onLine === false) return NB_CFG;
+            if (nbCfgLoad.busy) return nbCfgLoad.busy;
+            nbCfgLoad.lastTry = Date.now();
+            nbCfgLoad.busy = gateRpc('gate_nb_cfg_get', null, { soft: true }).then(r => {
+                nbCfgLoad.busy = null;
+                if (r.ok) {
+                    const was = nbHidden();
+                    NB_CFG = { hidden: !!r.data.hidden, at: Date.now(), server: true };
+                    writeLS(gk('gate2_nb_cfg_v1'), NB_CFG);
+                    if (was !== NB_CFG.hidden) nbApplyUi();
+                }
+                return NB_CFG;
+            });
+            return nbCfgLoad.busy;
+        }
+        window.gateNbRefresh = () => nbCfgLoad(false);
         var DK_CFG;   // var: renderDkPending can run from the first register paint, before this line is reached
         DK_CFG = DK_CFG || readLS(gk('gate2_dk_cfg_v1'), null) || { hours: 0, at: 0 };
         // function declarations (hoisted), not const: they are called from the first register paint
@@ -7134,6 +7192,7 @@
             dkLoadedRefresh(rows);
             dkCfgLoad(false);   // the Admin's expiry hours (every 5 min at most)
             visTypesLoad(false);   // the Visitor Type list (every 5 min at most)
+            nbCfgLoad(false);   // the Admin / MD's NB sections switch (every 5 min at most)
             box.classList.toggle('hidden', !rows.length);
             document.getElementById('dkPendingCount').textContent = rows.length;
             const mList = document.getElementById('dispMenuDkList'), mCnt = document.getElementById('dispMenuDkCount');
@@ -8119,7 +8178,8 @@
             const sPend = gateEntries.filter(isSmpPending).sort((a, b) => rank(a) - rank(b) || new Date(b.inTime) - new Date(a.inTime));
             const sRet = gateEntries.filter(isSmpReturnPending).sort((a, b) => new Date(a.inTime) - new Date(b.inTime));   // oldest first: the longest out
             const outAt = e => new Date(isSample(e) ? smpDoneOrAt(e) : (e.outTime || inwDoneAt(e)));
-            const out = gateEntries.filter(e => isInwRecentOut(e) || isSmpRecentDone(e) || isSmpNoOutDone(e)).sort((a, b) => outAt(b) - outAt(a));
+            // NB SECTIONS SWITCH: with the NB sections hidden the IN-NB- entries of the last 2 days are not listed under Out
+            const out = gateEntries.filter(e => (isInwRecentOut(e) || isSmpRecentDone(e) || isSmpNoOutDone(e)) && !(nbHidden() && nbIsNbEntry(e))).sort((a, b) => outAt(b) - outAt(a));
             document.getElementById('inwTabInN').textContent = '(' + (pend.length + inside.length + sPend.length + sRet.length) + ')';
             document.getElementById('inwTabOutN').textContent = '(' + out.length + ')';
             const on = 'bg-white text-gray-900 shadow-sm', off = 'text-gray-500';
@@ -8976,12 +9036,14 @@
             const supHit = GATE_COMBOS.smpSupplier ? GATE_COMBOS.smpSupplier.match(document.getElementById('smpSupplier').value) : null;
             const supplier = supHit ? supHit.value : (GATE_COMBOS.smpSupplier ? '' : document.getElementById('smpSupplier').value.trim());
             if (!supplier) { showIosBanner('Please choose the Supplier Name from the list!', 'error'); return; }
-            const person = document.getElementById('smpPerson').value.trim();
-            if (!person) { showIosBanner('Write the Person Name', 'error'); document.getElementById('smpPerson').focus(); return; }
+            const personHit = GATE_COMBOS.smpPerson ? GATE_COMBOS.smpPerson.match(document.getElementById('smpPerson').value) : null;
+            const person = personHit ? personHit.value : (GATE_COMBOS.smpPerson ? '' : document.getElementById('smpPerson').value.trim());
+            if (!person) { showIosBanner('Choose the Person Name from the Employee list', 'error'); document.getElementById('smpPerson').focus(); return; }
             const mobile = document.getElementById('smpMobile').value.replace(/\D/g, '');
             if (!/^\d{10}$/.test(mobile)) { showIosBanner('Enter a valid 10-digit Mobile No', 'error'); document.getElementById('smpMobile').focus(); return; }
             if (!tempPhotos.smpBill || !tempPhotos.smpItem) { showIosBanner('Both the Bill Photo and the Item Photo are required!', 'error'); return; }
-            const item = document.getElementById('smpItem').value.trim() || 'Sample / Other';
+            const item = document.getElementById('smpItem').value.trim();
+            if (!item) { showIosBanner('Write the Item / Description', 'error'); document.getElementById('smpItem').focus(); return; }
             // DHARAM KANTA ASK: no weighbridge slip on this entry yet
             if (!SMP_DK) {
                 gateSaving.SMP = true;
@@ -10375,7 +10437,8 @@
     </script>
     <!-- Between Gate-1 and Gate-2 (unit transfer, visitor moving units, vehicle cross-check): shared by both gates -->
     <script src="gate-link.js?v=20261216a"></script>
-    <script src="gate-reports.js?v=20261217e"></script>
+    <script src="report-style.js?v=20261217a"></script>
+    <script src="gate-reports.js?v=20261217g"></script>
     
 </body>
 </html>

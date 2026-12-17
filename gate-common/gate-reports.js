@@ -881,9 +881,14 @@
       + '<span class="block text-[11px] font-semibold ' + t[4] + '">' + (n < 0 ? 'Every step of a Transfer with its time stamp · CSV / Excel / PDF' : 'Download CSV / Excel / PDF · ' + n + ' today') + '</span></div>'
       + '<i class="fa-solid fa-file-arrow-down text-gray-500 text-sm"></i></button>';
   }
+  /* NB SECTIONS SWITCH (2026-12-17): an Admin / MD can hide the NB reports for every gate phone from the launcher (the page's window.gateNbHidden, read from the server):
+     INNB (Inward NB), PKGNB (Dispatch Packing Non-Bill) and WSGNB (Out From Waste Entry NB): their menu buttons and the INNB / PKG-NB chips of the ALL popup. Data is untouched. */
+  var NB_CATS = ['INNB', 'PKGNB', 'WSGNB'];
+  function nbOff(k) { try { return NB_CATS.indexOf(k) >= 0 && typeof window.gateNbHidden === 'function' && !!window.gateNbHidden(); } catch (e) { return false; } }
   function paintMenu() {
     var host = $('grCatList'); if (!host) return;
-    host.innerHTML = CATS.map(catBtn).join('')
+    try { if (typeof window.gateNbRefresh === 'function') window.gateNbRefresh(); } catch (e) { }
+    host.innerHTML = CATS.filter(function (c) { return !nbOff(c[0]); }).map(catBtn).join('')
       + '<button type="button" data-gr-cat="' + ALL + '" class="ios-btn w-full flex items-center gap-3.5 p-3.5 bg-gray-900 text-white rounded-[20px] text-left">'
       + '<div class="w-11 h-11 rounded-2xl bg-white/15 flex items-center justify-center text-lg shrink-0"><i class="fa-solid fa-layer-group"></i></div>'
       + '<div class="min-w-0 flex-1"><span class="block text-[13px] font-extrabold uppercase tracking-wide">ALL · All Series</span>'
@@ -908,6 +913,7 @@
   }
   function closePopup() { var m = $('grModal'); if (m) m.classList.add('hidden'); }
   function openPopup(cat) {
+    if (nbOff(cat)) return;   // hidden by the Admin / MD
     var L = limits();
     S.cat = cat; S.series = 'ALL'; S.fs = FS_DEF; S.orient = defaultOrient(); S.orientTouched = false; S.bind = defaultBind(); S.cols = defaultCols(); S.order = defaultOrder(); S.labels = defaultLabels(); S.widths = {}; S.title = defaultTitle(); S.fs = defaultFs(); S.touched = false; S.bindTouched = false; applyDefaultSort();
     S.from = S.to = yesterday();   // both dates open on the previous day (2026-12-12); the person can still change them
@@ -974,6 +980,13 @@
     var sk = $('grSortKey'); if (sk) sk.addEventListener('change', function () { S.sortKey = sk.value; S.sortTouched = true; S.sortPs = isDo(S.cat) && S.sortKey === 'erpSlips'; paintSort(); });
     var sd = $('grSortDir'); if (sd) sd.addEventListener('click', function () { S.sortDir = S.sortDir === 'desc' ? 'asc' : 'desc'; S.sortTouched = true; paintSort(); });
     var sh = $('grSeries'); if (sh) sh.addEventListener('click', function (ev) { var b = ev.target.closest && ev.target.closest('[data-gr-ser]'); if (!b) return; S.series = b.getAttribute('data-gr-ser'); paintSeries(); refresh(); });
+    try {   // table header colours of the PDF (white / black by default): read for everybody, the Admin can change them (report-style.js)
+      if (window.SarvReportStyle && typeof SUPABASE_URL !== 'undefined') {
+        SarvReportStyle.load(SUPABASE_URL, SUPABASE_ANON_KEY);
+        var admBox = $('grAdm');
+        if (admBox) admBox.appendChild(SarvReportStyle.widget('gates', { url: SUPABASE_URL, key: SUPABASE_ANON_KEY, onChange: function () { var pv = $('grPrev'); if (pv && !pv.classList.contains('hidden')) pvRender(); } }));
+      }
+    } catch (e) { }
     var as = $('grAdmSave'); if (as) as.addEventListener('click', function () { admSave(false); });
     var ac = $('grAdmClear'); if (ac) ac.addEventListener('click', function () { admSave(true); });
     wireOrder();
@@ -1042,7 +1055,7 @@
   }
   function paintSeries() {
     var h = $('grSeries'); if (!h) return;
-    h.innerHTML = SERIES_CHIPS.map(function (c) {
+    h.innerHTML = SERIES_CHIPS.filter(function (c) { return !nbOff(c[0]); }).map(function (c) {
       var on = S.series === c[0];
       return '<button type="button" data-gr-ser="' + c[0] + '" aria-pressed="' + on + '" class="ios-btn px-3.5 py-1.5 rounded-full text-[11.5px] font-extrabold border '
         + (on ? 'bg-teal-600 border-teal-600 text-white' : 'bg-white border-gray-200 text-gray-500') + '">' + c[1] + '</button>';
@@ -1205,7 +1218,7 @@
         head: [head], body: idxs.map(function (ix) { return data[ix]; }), startY: TOP - 2, margin: { left: ML, right: MR, top: TOP - 2, bottom: BOT }, tableWidth: W,
         theme: 'grid', columnStyles: colStyles, rowPageBreak: 'avoid',
         styles: { font: 'helvetica', fontSize: fs, cellPadding: { top: PY, bottom: PY, left: PX, right: PX }, overflow: 'linebreak', valign: 'top', lineWidth: 0.1, lineColor: [170, 178, 189], textColor: [15, 23, 42], lineHeightFactor: LH },
-        headStyles: { fillColor: [30, 41, 59], textColor: 255, fontStyle: 'bold', halign: 'left' },
+        headStyles: (window.SarvReportStyle ? SarvReportStyle.head('gates') : { fillColor: [30, 41, 59], textColor: 255, fontStyle: 'bold', halign: 'left' }),
         alternateRowStyles: { fillColor: [247, 248, 250] }
       });
     });
@@ -1229,6 +1242,7 @@
      inside the page (the Android app) the table below is shown instead of the page. Nothing is downloaded until a button is pressed. */
   var PV_MAX = 300;
   var PV = { cols: null, rows: null, url: '', tab: 'pdf', timer: 0, seq: 0 };
+  function hdrCss() { var h = window.SarvReportStyle ? SarvReportStyle.style('gates') : { bg: '#ffffff', text: '#000000' }; return 'background:' + h.bg + ';color:' + h.text; }
   function pvPdfOk() {
     try { if (window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()) return false; } catch (e) { }
     return !(navigator.pdfViewerEnabled === false);
@@ -1238,7 +1252,7 @@
     var c2 = PV.cols, r2 = PV.rows;
     return '<div class="h-full overflow-auto p-3 bg-white"><table class="min-w-full text-[12px] border-collapse"><thead><tr>'
       + '<th class="sticky top-0 bg-gray-100 border border-gray-200 px-2 py-1.5 text-left font-extrabold text-gray-600">#</th>'
-      + c2.map(function (c) { return '<th class="sticky top-0 bg-gray-100 border border-gray-200 px-2 py-1.5 text-left font-extrabold text-gray-700 whitespace-nowrap">' + esc(c.h) + '</th>'; }).join('')
+      + c2.map(function (c) { return '<th class="sticky top-0 border border-gray-300 px-2 py-1.5 text-left font-extrabold whitespace-nowrap" style="' + hdrCss() + '">' + esc(c.h) + '</th>'; }).join('')
       + '</tr></thead><tbody>'
       + r2.slice(0, PV_MAX).map(function (r, i) { return '<tr class="' + (i % 2 ? 'bg-gray-50' : '') + '"><td class="border border-gray-200 px-2 py-1 text-gray-400 font-bold">' + (i + 1) + '</td>'
         + r.map(function (v) { return '<td class="border border-gray-200 px-2 py-1 text-gray-800 align-top">' + esc(v) + '</td>'; }).join('') + '</tr>'; }).join('')
