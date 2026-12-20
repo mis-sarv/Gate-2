@@ -1,0 +1,1817 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><script src="offline-sync.js?v=20261220a"></script><script src="sync-button.js?v=20261208a" defer></script><link rel="preconnect" href="https://jdlzgjgxxjkjejkhvdij.supabase.co" crossorigin><link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+
+<meta charset="UTF-8">
+<script src="date-dmy.js"></script>
+<script src="caps-input.js?v=20261202a"></script><script src="hover-tip.js"></script>
+<script src="sso-preboot.js"></script>
+<script src="sso-gate.js"></script><script src="upload-guard.js?v=20261126a"></script><script src="live-assist.js?v=20261127a" defer></script>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#0f172a">
+<title>Sarv India — Track My Store Request</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2"></script>
+<!--
+  TRACK MY STORE REQUEST: every Purchase Requirement (PR) the logged-in user
+  raised, followed like a parcel: PR → approvals → PO → sent to vendor →
+  vendor follow-ups → material received → the user's own confirmation.
+
+  Opened from launcher.html (app key HOME_MY_REQUESTS). Identity comes from
+  the launcher's session through sso-gate.js; this page has no login of its
+  own. A PR is "mine" when purchase_requirements.employee_code is my ERP
+  emp_code; the server decides that, never the page.
+
+  Data: ONLY through the mr_* functions (sql/MY_REQUESTS_MIGRATION.sql), which
+  read the existing PR / PO / inward tables and leave out every price.
+
+  Confirm receipt: allowed only when every live PO of the PR is Received or
+  Closed (Short) by the MD; a partly received PR stays in "In progress".
+  Quality OK + Quantity OK ticks, a photo (mandatory), remarks (mandatory
+  when something is not OK), then the user's OWN login PIN. The server checks
+  the PIN, the ownership and the "fully received" rule again on submit.
+
+  FIELD BOY PRs (bought over the counter, no PO) take their own route instead
+  (sql/FIELD_BOY_APPROVAL_MIGRATION.sql): the Field Boy sends each item with a
+  photo from mobile.html, the requester approves it here item by item or sends
+  it back with a reason (mr_fb_decide, own PIN), the Store receives the
+  approved items, and the requester confirms receipt (the same Confirm
+  receipt, open once every item is approved and fully received). Their
+  progress line is Requested → Pickup → Approved → Received → Confirmed
+  (fbStage / fbTimeline), and their cards are purple.
+-->
+<style>
+  :root{
+    --bg:#f1f5f9; --card:#fff; --ink:#0f172a; --mut:#64748b; --line:#e2e8f0;
+    --ok:#16a34a; --okbg:#dcfce7; --warn:#b45309; --warnbg:#fef3c7; --bad:#dc2626; --badbg:#fee2e2;
+    --pri:#0f766e; --pribg:#ccfbf1; --blue:#2563eb; --bluebg:#dbeafe; --vio:#6d28d9; --viobg:#ede9fe;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:'Segoe UI',system-ui,-apple-system,Roboto,sans-serif;font-size:14px;-webkit-font-smoothing:antialiased}
+  button{font-family:inherit}
+  .top{position:sticky;top:0;z-index:20;background:#0f172a;color:#fff;padding:12px 16px;display:flex;align-items:center;gap:12px}
+  .top h1{font-size:16px;margin:0;font-weight:800;letter-spacing:.01em}
+  .top .who{font-size:11px;color:#94a3b8;font-weight:600}
+  .top .sp{flex:1}
+  .ibtn{background:transparent;border:1px solid #334155;color:#cbd5e1;border-radius:8px;padding:7px 10px;font-size:12px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+  .ibtn:hover{color:#fff;border-color:#64748b}
+  .wrap{max-width:980px;margin:0 auto;padding:14px 16px 90px}
+  .tabs{display:flex;gap:6px;overflow-x:auto;padding-bottom:2px;margin-bottom:10px;scrollbar-width:none}
+  .tab{flex:0 0 auto;border:1px solid var(--line);background:#fff;color:#334155;border-radius:999px;padding:7px 13px;font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap}
+  .tab b{display:inline-block;min-width:18px;margin-left:4px;padding:0 6px;border-radius:999px;background:#f1f5f9;color:#334155;font-size:11px}
+  .tab.on{background:#0f172a;color:#fff;border-color:#0f172a}
+  .tab.on b{background:#334155;color:#fff}
+  .tab.act b{background:#f59e0b;color:#fff}
+  .search{position:relative;margin-bottom:12px}
+  .search input{width:100%;border:1px solid var(--line);background:#fff;border-radius:10px;padding:11px 12px 11px 38px;font-size:14px;font-weight:600;outline:none}
+  .search input:focus{border-color:#94a3b8}
+  .search svg{position:absolute;left:12px;top:50%;transform:translateY(-50%);color:#94a3b8}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:10px;cursor:pointer;transition:border-color .15s,box-shadow .15s}
+  .card:hover{border-color:#cbd5e1;box-shadow:0 2px 10px rgba(15,23,42,.06)}
+  .card.act{border-left:4px solid #f59e0b}
+  .row{display:flex;align-items:flex-start;gap:10px}
+  .grow{flex:1;min-width:0}
+  .prno{font-weight:800;font-size:15px}
+  .meta{color:var(--mut);font-size:11.5px;font-weight:600;margin-top:2px}
+  .items{margin-top:8px;font-size:12.5px;color:#334155;font-weight:600;line-height:1.45}
+  .chip{display:inline-flex;align-items:center;gap:5px;border-radius:999px;padding:4px 10px;font-size:11px;font-weight:800;white-space:nowrap}
+  .c-ok{background:var(--okbg);color:#166534}.c-warn{background:var(--warnbg);color:#92400e}.c-bad{background:var(--badbg);color:#991b1b}
+  .c-pri{background:var(--pribg);color:#115e59}.c-blue{background:var(--bluebg);color:#1e40af}.c-mut{background:#f1f5f9;color:#475569}.c-vio{background:var(--viobg);color:#5b21b6}
+  .eta{margin-top:8px;font-size:12px;font-weight:700;color:#0f766e}
+  .eta.late{color:var(--bad)}
+  /* Parcel-style progress: Requested → Approved → Ordered → Sent → Received → Confirmed */
+  .prog{display:flex;align-items:flex-start;margin:12px 2px 2px}
+  .prog .st{position:relative;flex:1;text-align:center;font-size:9.5px;font-weight:700;color:#94a3b8;padding-top:16px;line-height:1.2}
+  .prog .st::before{content:'';position:absolute;top:4px;left:50%;transform:translateX(-50%);width:10px;height:10px;border-radius:50%;background:#cbd5e1;z-index:1}
+  .prog .st::after{content:'';position:absolute;top:8px;left:-50%;width:100%;height:3px;background:#e2e8f0}
+  .prog .st:first-child::after{display:none}
+  .prog .st.done{color:#166534}.prog .st.done::before{background:var(--ok)}.prog .st.done::after{background:var(--ok)}
+  .prog .st.half{color:#92400e}.prog .st.half::before{background:#f59e0b;box-shadow:0 0 0 3px #fde68a}.prog .st.half::after{background:linear-gradient(90deg,var(--ok),#f59e0b)}
+  .prog .st.bad{color:#991b1b}.prog .st.bad::before{background:var(--bad)}
+  /* Under each step: when it happened (date, time) and its remark, cut to two lines; the full text is in the tooltip. */
+  .prog .st .sd{display:block;margin-top:3px;font-size:9px;font-weight:700;color:#475569;line-height:1.25}
+  .prog .st .sd i{display:block;font-style:normal;font-weight:600;color:#64748b}
+  .prog .st .sr{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;margin-top:2px;padding:0 2px;font-size:9px;font-weight:600;font-style:italic;color:#64748b;line-height:1.25;word-break:break-word}
+  .prog .st.bad .sr{color:#991b1b}
+  .pur{margin-top:6px;font-size:12px;font-weight:600;color:#475569}
+  .pur b{color:var(--ink)}
+  .pur .muted{font-weight:600}
+  .empty{text-align:center;color:var(--mut);font-weight:700;padding:40px 16px;background:#fff;border:1px dashed var(--line);border-radius:14px}
+  .note{border-radius:12px;padding:12px 14px;font-size:13px;font-weight:600;line-height:1.5;margin-bottom:12px}
+  .n-warn{background:#fffbeb;border:1px solid #fde68a;color:#92400e}.n-bad{background:#fef2f2;border:1px solid #fecaca;color:#991b1b}
+  .n-ok{background:#f0fdf4;border:1px solid #bbf7d0;color:#166534}.n-blue{background:#eff6ff;border:1px solid #bfdbfe;color:#1e40af}
+  /* Detail panel */
+  .panel{position:fixed;inset:0;z-index:40;background:var(--bg);overflow-y:auto;display:none}
+  .panel.open{display:block}
+  .ptop{position:sticky;top:0;z-index:5;background:#fff;border-bottom:1px solid var(--line);padding:10px 16px;display:flex;align-items:center;gap:10px}
+  /* Only the panel's round Back button: scoped to .ptop, so a state class that happens to be
+     called "back" somewhere else (it was, on a Field Boy item sent back) cannot pick up its 38 px box. */
+  .ptop .back{border:1px solid var(--line);background:#fff;border-radius:10px;width:38px;height:38px;display:flex;align-items:center;justify-content:center;cursor:pointer;color:#334155}
+  .sec{background:#fff;border:1px solid var(--line);border-radius:14px;margin-bottom:12px;overflow:hidden}
+  .sec h3{margin:0;padding:11px 14px;font-size:11px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:#475569;background:#f8fafc;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;gap:8px}
+  .kv{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;padding:12px 14px;font-size:13px}
+  .kv .k{color:var(--mut);font-weight:600;white-space:nowrap}.kv .v{font-weight:700;word-break:break-word}
+  table.it{width:100%;border-collapse:collapse;font-size:12.5px}
+  table.it th{text-align:left;font-size:10px;text-transform:uppercase;letter-spacing:.05em;color:#64748b;padding:8px 10px;border-bottom:1px solid var(--line);background:#fcfdfe}
+  table.it td{padding:9px 10px;border-bottom:1px solid #f1f5f9;vertical-align:top}
+  table.it td.n,table.it th.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+  .bar{height:6px;border-radius:999px;background:#e2e8f0;overflow:hidden;margin-top:4px;min-width:60px}
+  .bar i{display:block;height:100%;background:var(--ok)}
+  .bar i.part{background:#f59e0b}
+  /* Vertical tracking line */
+  .tl{list-style:none;margin:0;padding:14px 14px 6px 14px}
+  .ev{position:relative;padding:0 0 16px 30px}
+  .ev::before{content:'';position:absolute;left:8px;top:14px;bottom:-2px;width:2px;background:#e2e8f0}
+  .ev:last-child::before{display:none}
+  .ev .dot{position:absolute;left:0;top:2px;width:18px;height:18px;border-radius:50%;background:#fff;border:3px solid var(--ok)}
+  .ev.done .dot{background:var(--ok)}
+  .ev.fu .dot{border-color:var(--vio);background:var(--viobg)}
+  .ev.bad .dot{border-color:var(--bad);background:var(--bad)}
+  .ev.recv .dot{border-color:var(--pri);background:var(--pri)}
+  .ev.me .dot{border-color:var(--blue);background:var(--blue)}
+  .ev.next .dot{border-color:#cbd5e1;border-style:dashed;background:#fff}
+  .ev.next .t{color:#94a3b8}
+  .ev .t{font-weight:800;font-size:13.5px}
+  .ev .w{font-size:11.5px;color:var(--mut);font-weight:700;margin-top:1px}
+  .ev .d{font-size:12.5px;color:#334155;margin-top:4px;line-height:1.45}
+  .ev .q{font-style:italic;color:#334155;background:#f8fafc;border-left:3px solid #cbd5e1;padding:5px 9px;border-radius:0 8px 8px 0;margin-top:5px;font-size:12.5px}
+  .ev .tag{display:inline-block;font-size:10px;font-weight:800;padding:1px 7px;border-radius:5px;background:#f1f5f9;color:#475569;margin-left:6px;vertical-align:1px}
+  .ev .lst{margin:5px 0 0;padding-left:16px;font-size:12px;color:#334155}
+  .btn{border:0;border-radius:12px;padding:14px 18px;font-size:14px;font-weight:800;cursor:pointer}
+  .btn.pri{background:#0f766e;color:#fff}.btn.pri:hover{background:#115e59}
+  .btn.ghost{background:#fff;border:1px solid var(--line);color:#334155}
+  .btn:disabled{opacity:.55;cursor:not-allowed}
+  .cta{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+  /* Sheets (confirm / PIN / photo / message) */
+  .sheet{position:fixed;inset:0;z-index:60;background:rgba(15,23,42,.55);display:none;align-items:flex-end;justify-content:center}
+  .sheet.open{display:flex}
+  .sbox{background:#fff;width:100%;max-width:520px;max-height:92vh;overflow-y:auto;border-radius:18px 18px 0 0;padding:18px 16px 22px}
+  @media (min-width:640px){.sheet{align-items:center}.sbox{border-radius:18px}}
+  .sbox h2{margin:0 0 4px;font-size:18px;font-weight:800}
+  .sbox .sub{color:var(--mut);font-size:12.5px;font-weight:600;margin-bottom:14px}
+  .chk{display:flex;gap:12px;align-items:flex-start;border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:10px;cursor:pointer}
+  .chk input{width:20px;height:20px;margin-top:1px;accent-color:#0f766e;flex:0 0 auto}
+  .chk b{display:block;font-size:14px}.chk span{font-size:12px;color:var(--mut);font-weight:600}
+  .lbl{display:block;font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.05em;color:#475569;margin:12px 0 6px}
+  .lbl i{color:var(--bad);font-style:normal}
+  textarea,.pin{width:100%;border:1px solid #cbd5e1;border-radius:10px;padding:11px 12px;font-size:14px;font-family:inherit;outline:none}
+  textarea:focus,.pin:focus{border-color:#0f766e}
+  .photo{border:2px dashed #cbd5e1;border-radius:12px;padding:14px;text-align:center;color:var(--mut);font-weight:700;cursor:pointer;position:relative}
+  .photo img{max-width:100%;max-height:220px;border-radius:8px;display:block;margin:0 auto}
+  .photo input{position:absolute;inset:0;opacity:0;cursor:pointer}
+  .pin{font-size:24px;letter-spacing:.5em;text-align:center;font-weight:800}
+  .err{color:var(--bad);font-size:12.5px;font-weight:700;margin-top:8px;min-height:1em}
+  .spin{display:inline-block;width:14px;height:14px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:sp .8s linear infinite;vertical-align:-2px}
+  @keyframes sp{to{transform:rotate(360deg)}}
+  /* CONFIRM = INSTANT (2026-12-16): the Confirmed state is shown at once, the save runs in the background (submitConfirm / confSend_). */
+  .oktoast{position:fixed;left:50%;top:12px;z-index:90;display:flex;align-items:center;gap:12px;min-width:250px;max-width:calc(100vw - 24px);background:#0f172a;color:#fff;border-radius:16px;padding:12px 16px 12px 12px;box-shadow:0 10px 30px rgba(15,23,42,.35);transform:translate(-50%,-140%);opacity:0;pointer-events:none;transition:transform .35s cubic-bezier(.2,.9,.3,1.2),opacity .25s}
+  .oktoast.show{transform:translate(-50%,0);opacity:1}
+  .oktoast .oti{flex:0 0 auto;width:38px;height:38px;border-radius:50%;background:var(--ok);display:flex;align-items:center;justify-content:center}
+  .oktoast.bad .oti{background:#f59e0b}
+  .oktoast .oti svg{width:22px;height:22px;stroke:#fff;stroke-width:3.2;fill:none;stroke-linecap:round;stroke-linejoin:round}
+  .oktoast .oti path{stroke-dasharray:26;stroke-dashoffset:26}
+  .oktoast.show .oti path{animation:okdraw .45s .15s ease-out forwards}
+  .oktoast.show .oti{animation:okpop .4s cubic-bezier(.2,1.4,.4,1)}
+  @keyframes okdraw{to{stroke-dashoffset:0}}
+  @keyframes okpop{0%{transform:scale(.4)}100%{transform:scale(1)}}
+  .oktoast .otx{display:flex;flex-direction:column;gap:2px;min-width:0}
+  .oktoast .otx b{font-size:15px;font-weight:800}
+  .oktoast .otx span{font-size:12px;font-weight:600;color:#cbd5e1}
+  .syncing{display:inline-flex;align-items:center;gap:6px;margin-left:8px;font-size:12px;font-weight:700;color:var(--mut)}
+  @media (prefers-reduced-motion:reduce){.oktoast,.oktoast.show .oti,.oktoast.show .oti path{animation:none;transition:none}.oktoast .oti path{stroke-dashoffset:0}}
+  /* Confirm sheet: opens with a slide, each tick-box shows its answer in colour */
+  .sheet.open .sbox{animation:sbup .28s cubic-bezier(.2,.9,.3,1)}
+  @keyframes sbup{from{transform:translateY(40px);opacity:.4}to{transform:none;opacity:1}}
+  #confirmSheet .chk{transition:background .15s,border-color .15s}
+  #confirmSheet .chk:has(input:checked){background:#f0fdf4;border-color:#86efac}
+  #confirmSheet .chk:not(:has(input:checked)){background:#fef2f2;border-color:#fca5a5}
+  #confirmSheet .cta .btn.pri{flex:1}
+  .muted{color:var(--mut)}
+  .lnk{color:var(--blue);font-weight:700;cursor:pointer;text-decoration:underline;background:none;border:0;padding:0;font-size:inherit}
+  @media (max-width:480px){.hide-sm{display:none}}
+  /* Purchaser FIELD BOY: the whole card is purple, so these PRs (no PO, own
+     five-step line) stand apart in every tab. Placed after .card.act, so the
+     purple left edge wins over the amber one; the chip still says what is needed. */
+  .card.fb{background:#faf5ff;border-color:#ddd6fe;border-left:4px solid #7c3aed}
+  .card.fb:hover{border-color:#c4b5fd;box-shadow:0 2px 10px rgba(124,58,237,.12)}
+  .card.fb .prog .st.done{color:#5b21b6}.card.fb .prog .st.done::before,.card.fb .prog .st.done::after{background:#7c3aed}
+  .fbtag{display:inline-block;font-size:10px;font-weight:800;padding:1px 7px;border-radius:5px;background:#ede9fe;color:#5b21b6;margin-left:6px;vertical-align:2px}
+  /* Field Boy items to approve: photo, item, Approve / Send back. */
+  .fbi{display:flex;gap:12px;align-items:flex-start;border:1px solid var(--line);border-radius:12px;padding:10px;margin-top:10px;background:#fff}
+  .fbi.fb-sentback{border-color:#fecaca;background:#fef2f2}
+  .fbp{width:84px;height:84px;object-fit:cover;border-radius:10px;border:1px solid var(--line);cursor:zoom-in;flex:0 0 auto;background:#f8fafc}
+  .fbp.none{display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;color:var(--mut);cursor:default}
+  .seg2{display:inline-flex;border:1px solid var(--line);border-radius:10px;overflow:hidden;margin-top:8px}
+  .seg2 button{border:0;background:#fff;padding:8px 12px;font-size:12px;font-weight:800;color:#475569;cursor:pointer}
+  .seg2 button.on.ok{background:var(--ok);color:#fff}.seg2 button.on.bad{background:var(--bad);color:#fff}
+  .fbi textarea{margin-top:8px;font-size:13px;padding:8px 10px}
+  .fbthumb{width:44px;height:44px;object-fit:cover;border-radius:8px;border:1px solid var(--line);cursor:zoom-in;display:block}
+  .skel{height:120px;border-radius:14px;background:linear-gradient(90deg,#e2e8f0,#f1f5f9,#e2e8f0);background-size:200% 100%;animation:sk 1.2s infinite;margin-bottom:10px}
+  @keyframes sk{to{background-position:-200% 0}}
+  /* New PR / Edit PR (sql/MY_REQUESTS_PR_MIGRATION.sql). The header button is
+     the one filled button in the dark bar, so raising a request is easy to find. */
+  .ibtn.pri{background:#0f766e;border-color:#0f766e;color:#fff}
+  .ibtn.pri:hover{background:#115e59;border-color:#115e59}
+  .btn.sm{padding:9px 14px;font-size:12.5px;border-radius:10px}
+  .btn.edit{background:#fff;border:1px solid #0f766e;color:#0f766e}
+  .btn.edit:hover{background:#f0fdfa}
+  .cedit{border:1px solid #99f6e4;background:#f0fdfa;color:#0f766e;border-radius:8px;padding:5px 10px;font-size:11.5px;font-weight:800;cursor:pointer;white-space:nowrap}
+  .cedit:hover{background:#ccfbf1}
+  .pf{padding:12px 14px}
+  .pf .g2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  @media (max-width:420px){.pf .g2{grid-template-columns:1fr}}
+  .pf label{display:block;font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.05em;color:#475569;margin:10px 0 5px}
+  .pf label i{color:var(--bad);font-style:normal}
+  .pf input,.pf select{width:100%;border:1px solid #cbd5e1;border-radius:10px;padding:10px 11px;font-size:14px;font-weight:600;font-family:inherit;outline:none;background:#fff;color:var(--ink)}
+  .pf input:focus,.pf select:focus,.pf textarea:focus{border-color:#0f766e}
+  .pf input[readonly]{background:#f8fafc;color:#475569}
+  .pf .miss{border-color:var(--bad)!important;background:#fef2f2!important}
+  .pf .hint{font-size:11.5px;color:var(--mut);font-weight:600;margin-top:4px}
+  .prio{display:flex;gap:8px}
+  .prio button{flex:1;border:1px solid var(--line);background:#fff;border-radius:10px;padding:10px 6px;font-size:13px;font-weight:800;color:#334155;cursor:pointer}
+  .prio button.on[data-p="Normal"]{background:var(--pri);border-color:var(--pri);color:#fff}
+  .prio button.on[data-p="Urgent"]{background:#d97706;border-color:#d97706;color:#fff}
+  .prio button.on[data-p="Critical"]{background:var(--bad);border-color:var(--bad);color:#fff}
+  .prio.miss{outline:2px solid var(--bad);outline-offset:2px;border-radius:10px}
+  .who-box{border:1px solid var(--line);background:#f8fafc;border-radius:10px;padding:10px 12px;font-size:13px;font-weight:700;line-height:1.5}
+  .who-box span{display:block;font-size:11.5px;color:var(--mut);font-weight:600}
+  .itc{border:1px solid var(--line);border-radius:12px;padding:4px 12px 12px;margin:0 14px 10px;background:#fff}
+  .itc .ih{display:flex;align-items:center;justify-content:space-between;padding-top:8px}
+  .itc .ih b{font-size:12px;letter-spacing:.04em;text-transform:uppercase;color:#475569}
+  .itc .rm{border:0;background:none;color:var(--bad);font-weight:800;font-size:12px;cursor:pointer;padding:4px 0}
+  .itc .meta2{font-size:11.5px;color:var(--mut);font-weight:700;margin-top:4px;min-height:1em}
+  .itc .meta2.bad{color:var(--bad)}
+  .addit{display:block;width:calc(100% - 28px);margin:0 14px 14px;border:1px dashed #94a3b8;background:#fff;border-radius:12px;padding:12px;font-size:13px;font-weight:800;color:#0f766e;cursor:pointer}
+  .addit:hover{border-color:#0f766e;background:#f0fdfa}
+  .pfoot{position:sticky;bottom:0;z-index:5;background:#fff;border-top:1px solid var(--line);padding:10px 16px;display:flex;gap:10px;align-items:center;justify-content:space-between}
+  .pfoot .tot{font-size:12px;font-weight:700;color:var(--mut)}
+  .pfoot .tot b{color:var(--ink)}
+  /* FIELD BOY ROUNDS: one block per item (asked / bought / received), reference photos, rounds */
+  .fbr-mi{border-top:1px solid var(--line);padding:10px 12px}
+  .fbr-mi:first-of-type{border-top:0}
+  .fbr-mi-h{display:flex;flex-direction:column;gap:2px;font-size:13px}
+  .fbr-mi-h .muted{font-size:11.5px}
+  .fbr-mi-ref{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:8px 0}
+  .fbr-rf{position:relative;display:inline-block}
+  .fbr-rf img{width:52px;height:52px;object-fit:cover;border-radius:8px;border:1px solid var(--line);cursor:zoom-in;display:block}
+  .fbr-rf button{position:absolute;top:-6px;right:-6px;width:20px;height:20px;border-radius:50%;border:1px solid #fecaca;background:#fff;color:#b91c1c;font-size:11px;line-height:1;cursor:pointer;padding:0}
+  /* STORE ITEM REQUESTS */
+  .sir-row{display:flex;gap:8px;align-items:center;margin-bottom:8px}
+  .sir-row .sir-t{flex:1;min-width:0}
+  .sir-row .sir-q{width:86px;flex:0 0 86px;text-align:center}
+  .sir-x{flex:0 0 38px;height:40px;border:1px solid var(--line);background:#f8fafc;border-radius:10px;font-size:18px;color:#64748b;cursor:pointer}
+  .sir-card{cursor:default}
+  .sir-it{border-top:1px solid var(--line);margin-top:10px;padding-top:10px;font-size:13px}
+  .sir-l{font-size:12px;font-weight:600;color:#334155;margin-top:5px;line-height:1.45}
+  .sir-mini{padding:5px 10px;font-size:11.5px;border-radius:8px}
+</style>
+<!-- iOS motion / touch / speed layer (ios-ui.css + ios-ui.js): optional, only changes how the page moves and is touched -->
+<link rel="stylesheet" href="ios-ui.css?v=20261118a">
+<link rel="stylesheet" href="ios-dropdown.css?v=20261120a">
+<link rel="stylesheet" href="ios-dialog.css?v=20261120a">
+<script src="ios-ui.js?v=20261118a" defer></script>
+<script src="ios-dropdown.js?v=20261219c" defer></script>
+<script src="ios-dialog.js?v=20261120a"></script>
+</head>
+<body>
+
+<div class="top">
+  <div>
+    <h1>Track My Store Request</h1>
+    <div class="who" id="who">&nbsp;</div>
+  </div>
+  <span class="sp"></span>
+  <button class="ibtn pri" id="sirBtn" style="display:none" onclick="sirOpen()" title="Ask the Store for items">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>Request Items
+  </button>
+  <button class="ibtn" id="newPrBtn" style="display:none" onclick="openPrForm()" title="Raise a new Purchase Requirement">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>New PR
+  </button>
+  <button class="ibtn" onclick="load(true)" title="Refresh">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5"/></svg><span class="hide-sm">Refresh</span>
+  </button>
+  <button class="ibtn" onclick="SARV_GATE.logout({url:SUPABASE_URL,key:SUPABASE_ANON})" title="Log out of all apps">Log out</button>
+</div>
+
+<div class="wrap">
+  <div id="banner"></div>
+  <div class="tabs" id="tabs"></div>
+  <div class="search">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+    <input id="q" type="text" autocomplete="off" placeholder="Search PR no., item, PO no., vendor, purchaser" oninput="renderList()">
+  </div>
+  <div id="list"><div class="skel"></div><div class="skel"></div><div class="skel"></div></div>
+</div>
+
+<!-- One PR, in full -->
+<div class="panel" id="panel">
+  <div class="ptop">
+    <button class="back" onclick="closeDetail()" title="Back">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+    </button>
+    <div class="grow"><div class="prno" id="dTitle"></div><div class="meta" id="dSub"></div></div>
+    <span id="dChip"></span>
+  </div>
+  <div class="wrap" id="dBody"></div>
+</div>
+
+<!-- New PR / Edit PR. Static markup on purpose: date-dmy.js turns the Required By
+     box into DD/MM/YYYY when the page loads, so it must exist then. Only the item
+     cards are built by script (prItemsRender). -->
+<div class="panel" id="prPanel">
+  <div class="ptop">
+    <button class="back" onclick="closePrForm()" title="Back">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+    </button>
+    <div class="grow"><div class="prno" id="pfTitle">New Purchase Requirement</div><div class="meta" id="pfSub"></div></div>
+  </div>
+  <div class="wrap" style="padding-bottom:20px">
+    <div id="pfNote"></div>
+    <div class="sec"><h3>Request</h3><div class="pf">
+      <div class="g2">
+        <div><label for="pfReqBy">Required by <i>*</i></label><input type="date" id="pfReqBy" onchange="prSet('requiredBy',this.value);this.classList.remove('miss')"></div>
+        <div><label for="pfPurch">Purchaser <i>*</i></label>
+          <select id="pfPurch" onchange="prSet('purchaser',this.value);PRF.purchaserAuto=false;this.classList.remove('miss');prHint()"><option value="">-- Select Purchaser --</option></select>
+          <div class="hint" id="pfPurchHint">Filled in from the first item's category. You can change it.</div></div>
+      </div>
+      <label>Priority <i>*</i></label>
+      <div class="prio" id="pfPrio">
+        <button type="button" data-p="Normal" onclick="prPrio('Normal')">Normal</button>
+        <button type="button" data-p="Urgent" onclick="prPrio('Urgent')">Urgent</button>
+        <button type="button" data-p="Critical" onclick="prPrio('Critical')">Critical</button>
+      </div>
+      <label>Requested by</label>
+      <div class="who-box" id="pfWho"></div>
+    </div></div>
+    <div class="sec"><h3><span>Items</span><span class="muted" style="text-transform:none;letter-spacing:0">from the Item Master</span></h3>
+      <div style="height:10px"></div>
+      <div id="pfItems"></div>
+      <button type="button" class="addit" onclick="prAddItem(true)">+ Add another item</button>
+    </div>
+    <div class="sec"><h3>Overall remarks</h3><div class="pf">
+      <textarea id="pfNotes" rows="3" placeholder="Anything the Purchaser should know (optional)" oninput="prSet('notes',this.value)"></textarea>
+    </div></div>
+    <div class="err" id="pfErr"></div>
+  </div>
+  <div class="pfoot">
+    <span class="tot" id="pfTot"></span>
+    <span style="display:flex;gap:8px">
+      <button class="btn ghost sm" onclick="closePrForm()">Cancel</button>
+      <button class="btn pri sm" id="pfSubmit" onclick="prSubmit()">Submit with my PIN</button>
+    </span>
+  </div>
+  <datalist id="pfItemList"></datalist>
+  <datalist id="pfMachList"></datalist>
+</div>
+
+<!-- STORE ITEM REQUESTS: Request Items (sirOpen). Each row = what is needed + qty; the Store Incharge issues it,
+     raises a PR in your name or rejects it (Task Manager › Store Requests Tasks). -->
+<div class="panel" id="sirPanel">
+  <div class="ptop">
+    <button class="back" onclick="sirClose()" title="Back">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+    </button>
+    <div class="grow"><div class="prno">Request Items</div><div class="meta">The Store gives it from stock, or buys it for you</div></div>
+  </div>
+  <div class="wrap" style="padding-bottom:20px">
+    <div class="note n-blue" style="font-size:12.5px">Write each item you need and how many. The Store Incharge will issue it, raise a purchase request in your name, or tell you why not. You can follow every item under <b>Item Requests</b>.</div>
+    <div class="sec"><h3><span>Items</span><span class="muted" id="sirCount" style="text-transform:none;letter-spacing:0"></span></h3>
+      <div class="pf" id="sirRows"></div>
+      <div style="padding:0 14px 14px"><button type="button" class="addit" onclick="sirAddRow(true)">+ Add item</button></div>
+    </div>
+    <div class="err" id="sirErr"></div>
+  </div>
+  <div class="pfoot">
+    <span class="tot" id="sirTot"></span>
+    <span style="display:flex;gap:8px">
+      <button class="btn ghost sm" onclick="sirClose()">Cancel</button>
+      <button class="btn pri sm" id="sirSendBtn" onclick="sirSend()">Send to Store</button>
+    </span>
+  </div>
+</div>
+
+<!-- Field Boy PR: change the qty of / delete ONE item not approved yet (openFbItem). -->
+<div class="sheet" id="fbItemSheet" onclick="if(event.target===this)closeSheet('fbItemSheet')">
+  <div class="sbox">
+    <h2 id="fiTitle">Change the qty</h2>
+    <div class="sub" id="fiSub"></div>
+    <div id="fiQtyBox"><span class="lbl">New qty <i>*</i> <span class="muted" id="fiUom" style="text-transform:none;letter-spacing:0"></span></span>
+      <input class="pin" id="fiQty" type="number" min="0" step="any" inputmode="decimal" style="letter-spacing:0;font-size:20px" onkeydown="if(event.key==='Enter')fbItemNext()"></div>
+    <span class="lbl" id="fiRemLbl">Remarks (optional)</span>
+    <textarea id="fiRem" rows="2" placeholder="Why? (the Field Boy sees this)"></textarea>
+    <div class="note n-blue" id="fiNote" style="margin:10px 0 0;font-size:12px"></div>
+    <div class="err" id="fiErr"></div>
+    <div class="cta" style="margin-top:12px">
+      <button class="btn ghost" onclick="closeSheet('fbItemSheet')">Cancel</button>
+      <button class="btn pri" id="fiGo" onclick="fbItemNext()">Save qty</button>
+    </div>
+  </div>
+</div>
+
+<!-- Confirm receipt -->
+<div class="sheet" id="confirmSheet" onclick="if(event.target===this)closeSheet('confirmSheet')">
+  <div class="sbox">
+    <h2>Confirm material received</h2>
+    <div class="sub" id="cfSub"></div>
+    <label class="chk"><input type="checkbox" id="cfQuality"><div><b>Quality is OK</b><span>The material is as asked for and in good condition.</span></div></label>
+    <label class="chk"><input type="checkbox" id="cfQuantity"><div><b>Quantity is OK</b><span>I got the full quantity I needed.</span></div></label>
+    <div id="cfIssueNote" class="note n-warn" style="display:none;margin:4px 0 0;">Leave a box unticked to report a problem. Please write what is wrong in the remarks.</div>
+    <span class="lbl">Photo of the material <i>*</i></span>
+    <div class="photo" id="cfPhotoBox">
+      <div id="cfPhotoTxt">Tap to take or choose a photo</div>
+      <img id="cfPhotoImg" alt="" style="display:none">
+      <input type="file" id="cfPhoto" accept="image/*" capture="environment" onchange="pickPhoto(this)">
+    </div>
+    <span class="lbl">Remarks <i id="cfRemReq" style="display:none">*</i></span>
+    <textarea id="cfRemarks" rows="3" placeholder="Anything the store should know (optional when all is OK)"></textarea>
+    <div class="err" id="cfErr"></div>
+    <div class="cta" style="margin-top:12px">
+      <button class="btn ghost" onclick="closeSheet('confirmSheet')">Cancel</button>
+      <button class="btn pri" onclick="toPin()">Next: enter PIN</button>
+    </div>
+  </div>
+</div>
+
+<!-- PIN -->
+<div class="sheet" id="pinSheet" onclick="if(event.target===this)closeSheet('pinSheet')">
+  <div class="sbox">
+    <h2>Enter your PIN</h2>
+    <!-- One PIN sheet for both: Confirm receipt (PO route) and a Field Boy approval (PIN_MODE). -->
+    <div class="sub" id="pinSub">Your own login PIN. It signs this confirmation in your name.</div>
+    <input class="pin" id="pinIn" type="password" inputmode="numeric" maxlength="8" autocomplete="off" name="pin-code" placeholder="••••" onkeydown="if(event.key==='Enter')pinSubmit()">
+    <div class="err" id="pinErr"></div>
+    <div class="cta" style="margin-top:14px">
+      <button class="btn ghost" onclick="closeSheet('pinSheet');if(PIN_MODE==='confirm')openSheet('confirmSheet');else if(PIN_MODE==='fbitem'&&FBI)openSheet('fbItemSheet')">Back</button>
+      <button class="btn pri" id="pinBtn" onclick="pinSubmit()">Submit</button>
+    </div>
+  </div>
+</div>
+
+<!-- Instant "Confirmed" banner (the save continues in the background) -->
+<div class="oktoast" id="okToast" role="status" aria-live="polite">
+  <div class="oti"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div>
+  <div class="otx"><b id="otT"></b><span id="otS"></span></div>
+</div>
+
+<!-- Message / photo -->
+<div class="sheet" id="msgSheet" onclick="if(event.target===this)closeSheet('msgSheet')">
+  <div class="sbox" style="text-align:center">
+    <div id="msgBody"></div>
+    <button class="btn pri" style="width:100%;margin-top:16px" onclick="closeSheet('msgSheet')">OK</button>
+  </div>
+</div>
+
+<script>
+const SUPABASE_URL  = "https://jdlzgjgxxjkjejkhvdij.supabase.co";
+const SUPABASE_ANON = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImpkbHpnamd4eGpramVqa2h2ZGlqIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTAwODUwMDcsImV4cCI6MjEwNTY2MTAwN30.ow4i6e78i-dGoJJh2-N4FX6EQE7f2FRQDgCMJHpxAWk";
+const APP_KEY = 'HOME_MY_REQUESTS';
+const SB = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON, { auth: { persistSession: false, autoRefreshToken: false } });
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s == null ? '' : s).replace(/[<>&"']/g, c => ({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;',"'":'&#39;'}[c]));
+let USER = null, DATA = [], TAB = 'action', OPEN = null, PHOTO = null;
+let PHOTO_UP = null;   // {src, link}: the confirm photo once uploaded to the bucket (PHOTOS IN THE BUCKET)
+
+/* ── Dates ─────────────────────────────────────────────────────────────
+   The apps store times two ways: ISO ("2026-10-25T11:53:52Z") and the
+   pStamp() text "25/10/2026 15:57:42". A plain date ("2026-10-26") has no
+   time and is shown as a date only. */
+function parseAt(v) {
+  if (!v) return null; const s = String(v).trim();
+  let m = /^(\d{2})\/(\d{2})\/(\d{4})(?:[ ,T]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/.exec(s);
+  if (m) return { d: new Date(+m[3], +m[2] - 1, +m[1], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0)), t: !!m[4] };
+  m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  if (m) return { d: new Date(+m[1], +m[2] - 1, +m[3]), t: false };
+  const d = new Date(s); return isNaN(d) ? null : { d, t: true };
+}
+const fDate = d => d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+const fTime = d => d.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', second: '2-digit', hour12: true });
+const fFull = p => p ? (p.t ? fDate(p.d) + ', ' + fTime(p.d) : fDate(p.d)) : '';
+const fD = v => { const p = parseAt(v); return p ? fDate(p.d) : ''; };
+const shortNo = (no, k) => { const s = String(no || ''); const parts = s.split('/').filter(Boolean); return parts.length > 1 ? (k || '') + parts[parts.length - 1] : s; };
+const num = v => { const n = Number(v); return isFinite(n) ? n : 0; };
+const nfmt = v => (Math.round(num(v) * 1000) / 1000).toLocaleString('en-IN', { maximumFractionDigits: 3 });
+function ago(d) { const s = (Date.now() - d) / 1000; if (s < 90) return 'just now'; const m = s / 60; if (m < 60) return Math.round(m) + ' min ago'; const h = m / 60; if (h < 24) return Math.round(h) + ' h ago'; const dd = h / 24; return Math.round(dd) + ' day' + (Math.round(dd) > 1 ? 's' : '') + ' ago'; }
+
+/* ── Server ───────────────────────────────────────────────────────────── */
+const ERR = {
+  NO_MIGRATION: 'This page is not set up on the server yet. Admin: run <code>sql/MY_REQUESTS_MIGRATION.sql</code> in the Supabase SQL Editor.',
+  NO_EMP_CODE: 'Your login has no Employee Code, so your requests cannot be found. Ask the Admin to fill it in under <i>Admin Panel › Users &amp; Roles</i>.',
+  NET: 'Could not reach the server. Please check the internet and try again.',
+  TIMEOUT: 'The server is busy right now and took too long to answer. Please tap the refresh button in a few seconds.',
+  PIN_INVALID: 'Wrong PIN. Please try again.',
+  TOO_MANY_ATTEMPTS: 'Too many wrong PINs. Please wait 15 minutes and try again.',
+  PIN_CHECK_UNAVAILABLE: 'The PIN could not be checked right now. Please try again later.',
+  NOT_YOUR_REQUEST: 'This request is not yours.',
+  ALREADY_CONFIRMED: 'You have already confirmed this request.',
+  PHOTO_REQUIRED: 'Please add a photo of the material.',
+  REMARKS_REQUIRED: 'Please write what is wrong in the remarks.',
+  NOT_FOUND: 'This request was not found. Please refresh.',
+  // Field Boy approval (mr_fb_decide)
+  NOT_SENT: 'Some of these items changed meanwhile (already decided, or not waiting any more). Please refresh and check again.',
+  NOTHING_TO_DECIDE: 'There is nothing waiting for your approval on this request.',
+  LINE_NOT_FOUND: 'An item is no longer on this request. Please refresh.',
+  PR_CLOSED: 'This request is cancelled or rejected.',
+  NOT_FIELD_BOY: 'This request is not bought by the Field Boy.',
+  // New PR / Edit PR (mr_pr_save). The edit-rule codes are also shown on the detail (EDIT_WHY).
+  NO_PR_MIGRATION: 'New PR and Edit PR are not set up on the server yet. Admin: run <code>sql/MY_REQUESTS_PR_MIGRATION.sql</code> in the Supabase SQL Editor.',
+  REQUIRED_BY: 'Please choose the Required by date.',
+  REQUIRED_BY_PAST: 'The Required by date cannot be before today.',
+  PRIORITY: 'Please choose a Priority: Normal, Urgent or Critical.',
+  PURCHASER: 'Please choose the Purchaser from the list.',
+  NO_ITEMS: 'Add at least one item.',
+  TOO_MANY_ITEMS: 'One request can have at most 60 items. Please raise a second request for the rest.',
+  PR_NO_BUSY: 'Many requests are being saved right now. Please press Submit again.',
+  PR_APPROVED: 'This request is already approved, so it cannot be changed now.',
+  PURCHASER_WORKING: 'The Purchaser has already collected vendor quotes for this request, so it cannot be changed here. Please ask the Purchaser to send it back to you.',
+  ON_PO: 'A purchase order has already been made for this request, so it cannot be changed now.',
+  RECEIVED: 'Material has already been received against this request, so it cannot be changed now.',
+  FB_LOCKED: 'The Field Boy has sent items of this request for your approval, so the whole request cannot be edited now. You can still change or delete each item that is not approved yet, from its Items list.',
+  // One Field Boy item (mr_fb_item_change)
+  NO_FBI_MIGRATION: 'Changing a Field Boy item is not set up on the server yet. Admin: run <code>sql/MR_FB_ITEM_EDIT_MIGRATION.sql</code> in the Supabase SQL Editor.',
+  LINE_APPROVED: 'This item is already approved, so it cannot be changed.',
+  LAST_LINE: 'This is the only item of the request, so it cannot be deleted.',
+  REASON_REQUIRED: 'Please write a reason of at least 3 letters.',
+  QTY_INVALID: 'Qty must be more than 0.',
+  NO_CHANGE: 'The qty is the same as now.',
+  ALREADY_DONE: 'This request is already finished, so its items cannot change now.',
+  // Request Items (mr_sir_*) / New PR by role
+  NEW_PR_NOT_ALLOWED: 'A new Purchase Requirement is raised by the Store Incharge, the Purchaser or the Admin. Please use <b>Request Items</b>: the Store will raise it for you if it has to be bought.',
+  BAD_REASON: 'Please write a reason of at least 3 letters.'
+};
+// Item-wise codes come as CODE:n (n = the item card, from 1).
+const ERR_ITEM = { ITEM_NOT_FOUND: 'choose the item from the Item Master list', QTY: 'Qty must be more than 0', MACHINE: 'Machine Name & No. is required', MACHINE_NOT_FOUND: 'choose the machine from the Machine Master list' };
+const SESSION_ERRORS = { NO_TOKEN: 1, NO_SESSION: 1, SESSION_REVOKED: 1, SESSION_EXPIRED: 1, USER_INACTIVE: 1 };
+/* A READ that hit the database's time limit (57014, "canceling statement due to statement timeout": the server was
+   busy for a moment) is asked once more after 1.2 s before anything is shown. Never a write: a write that timed out
+   may still have been saved, and the user decides to press again. */
+const RPC_READ = /^mr_(my_requests|behalf_list|fbr_list|pr_masters|get_photo|sir_list|sir_photo)$/;
+const isTimeout_ = e => !!e && (e.code === '57014' || /statement timeout/i.test(e.message || ''));
+async function rpc(fn, args, again) {
+  let r;
+  try { r = await SB.rpc(fn, Object.assign({ p_token: SARV_GATE.token }, args || {})); }
+  catch (e) { return { ok: false, error: 'NET', detail: e && e.message }; }
+  if (r.error && isTimeout_(r.error) && !again && RPC_READ.test(fn)) {
+    await new Promise(ok => setTimeout(ok, 1200));
+    return rpc(fn, args, true);
+  }
+  if (r.error && isTimeout_(r.error)) return { ok: false, error: 'TIMEOUT' };
+  if (r.error) { const c = r.error.code || ''; return { ok: false, error: (c === 'PGRST202' || c === '42883') ? 'NO_MIGRATION' : 'RPC', detail: r.error.message }; }
+  const d = r.data || {};
+  if (!d.success) {
+    if (SESSION_ERRORS[d.error]) { location.replace('launcher.html?why=' + encodeURIComponent(d.error)); return new Promise(() => {}); }
+    return { ok: false, error: d.error || 'UNKNOWN' };
+  }
+  return { ok: true, data: d };
+}
+function errText(res) {
+  if (String(res.error).startsWith('NOT_READY')) return 'This request is not fully received yet, so it cannot be confirmed. Please refresh.';
+  if (String(res.error).startsWith('QTY_BELOW_RECEIVED:')) return 'The Store has already received ' + esc(String(res.error).split(':')[1]) + ' of this item; the qty cannot be less than that.';
+  const m = /^([A-Z_]+):(\d+)$/.exec(String(res.error || ''));
+  if (m && ERR_ITEM[m[1]]) return 'Item ' + m[2] + ': ' + ERR_ITEM[m[1]] + '.';
+  return ERR[res.error] || ('Something went wrong: ' + esc(res.error) + (res.detail ? '<br><small>' + esc(res.detail) + '</small>' : ''));
+}
+
+/* ── Reading one PR ─────────────────────────────────────────────────────
+   The server decides the state; everything below only describes it. */
+const LIVE = p => !['Cancelled', 'Rejected'].includes(p.status);
+const STATE = {
+  READY:       { tab: 'action',   chip: 'c-warn', label: 'Received · please confirm' },
+  ISSUE:       { tab: 'action',   chip: 'c-bad',  label: 'Problem reported' },
+  PARTIAL:     { tab: 'progress', chip: 'c-blue', label: 'Partly received' },
+  IN_PROGRESS: { tab: 'progress', chip: 'c-pri',  label: 'On the way' },
+  WAITING_PO:  { tab: 'progress', chip: 'c-mut',  label: 'Being processed' },
+  CONFIRMED:   { tab: 'done',     chip: 'c-ok',   label: 'Confirmed by you' },
+  REJECTED:    { tab: 'rejected', chip: 'c-bad',  label: 'Rejected' },
+  /* A FIELD BOY PR (bought over the counter, no PO) has its own route, from
+     sql/FIELD_BOY_APPROVAL_MIGRATION.sql: the Field Boy photographs each item
+     and sends it here; you approve each item or send it back; once all are
+     approved the Field Boy confirms. The Store can receive approved items only. */
+  /* After approval the PR waits for the Store; once every item is fully
+     received it becomes READY and you Confirm receipt, as on the PO route
+     (READY / ISSUE / CONFIRMED above). */
+  FB_WORKING:   { tab: 'progress', chip: 'c-vio',  label: 'Field Boy is buying' },
+  FB_APPROVAL:  { tab: 'action',   chip: 'c-warn', label: 'Approve items' },
+  FB_APPROVED:  { tab: 'progress', chip: 'c-vio',  label: 'Approved · waiting for Store' },
+  FB_RECEIVING: { tab: 'progress', chip: 'c-blue', label: 'Partly received' },
+  FB_DONE:      { tab: 'done',     chip: 'c-ok',   label: 'Done' }
+};
+const isFb = pr => !!(pr && pr.fieldBoy && pr.field);
+const fbLines = pr => (isFb(pr) && pr.field.lines) || [];
+const fbCount = pr => (isFb(pr) && pr.fbr ? fbrMrCount_(pr) : null) || (isFb(pr) && pr.field.counts) || { total: 0, photo: 0, sent: 0, approved: 0, back: 0 };
+const fbHist = (pr, ev) => ((isFb(pr) && pr.field.history) || []).filter(h => !ev || h.ev === ev);
+/* How far along, in the 6 steps a person cares about. Each step also carries
+   WHEN it happened (`at`), who did it (`who`) and its remark (`rem`), taken
+   from the same records the Tracking line uses; with several POs the first
+   approval / sending and the latest receipt count. A step not reached yet
+   has no date. */
+const pickAt = (list, last) => {
+  const ok = list.map(x => Object.assign({ p: parseAt(x.at) }, x)).filter(x => x.p).sort((a, b) => a.p.d - b.p.d);
+  return ok.length ? ok[last ? ok.length - 1 : 0] : null;
+};
+const whoOf = s => s ? [s.by, s.as && s.as !== s.by ? '(' + s.as + ')' : ''].filter(Boolean).join(' ') : '';
+/* A Field Boy PR (no PO, no vendor) has its own five steps:
+     1 Requested
+     2 Pickup     the Field Boy attached a photo to any item
+     3 Approved   you approved every item (half: some; red: you sent one back)
+     4 Received   a Store entry against the PR (half until every item is in full)
+     5 Confirmed  you confirmed receipt (red: you reported a problem)
+   Each step is read on its own, with its date, time and remark like the PO
+   route's line. A PR finished under the old tick list shows all done. */
+function fbStage(pr) {
+  if (pr.fbr) return fbrMrStage_(pr);   // FIELD BOY ROUNDS
+  const c = fbCount(pr), lines = fbLines(pr), legacy = !!pr.field.legacyDone;
+  const lastAt = (list, key) => pickAt(list.map(x => ({ at: x[key || 'at'], x })), true);
+  const pick = lastAt(lines.filter(l => l.photoAt), 'photoAt');
+  const decH = lastAt(fbHist(pr, 'DECIDED'));
+  const store = pickAt((pr.looseInwards || []).map(w => ({ at: w.createdAt || w.date })), true);
+  const conf = (pr.confirmations || []).slice(-1)[0];
+  const cnf = conf && ['CONFIRMED', 'ISSUE'].includes(pr.state) ? { p: parseAt(conf.at) } : null;
+  const nIn = (pr.looseInwards || []).length, full = !!pr.field.allReceived;
+  const st = (t, s, x, rem, who) => Object.assign({ t, s }, x && x.p ? { at: x.p, rem: rem || '', who: who || '' } : {});
+  return [
+    st('Requested', 'done', { p: parseAt(pr.createdAt || pr.requestDate) }, pr.purpose || '', pr.requestedBy),
+    st('Pickup', legacy || c.photo ? 'done' : '', pick, c.total ? c.photo + '/' + c.total + ' items photographed' : '', 'Field Boy'),
+    st('Approved', legacy || (c.total && c.approved >= c.total) ? 'done' : (c.back ? 'bad' : (c.approved ? 'half' : '')), decH,
+       decH ? c.approved + '/' + c.total + ' approved' + (c.back ? ' · ' + c.back + ' sent back' : '') : '', decH && decH.x.by),
+    st('Received', legacy || full ? 'done' : (nIn ? 'half' : ''), store, nIn ? nIn + ' store entr' + (nIn > 1 ? 'ies' : 'y') + (full ? '' : ' · partly') : ''),
+    st('Confirmed', legacy || pr.state === 'CONFIRMED' ? 'done' : (pr.state === 'ISSUE' ? 'bad' : ''), cnf,
+       conf ? (conf.remarks || ('Quality ' + (conf.qualityOk ? 'OK' : 'not OK') + ', Qty ' + (conf.quantityOk ? 'OK' : 'not OK'))) : '', conf && conf.by)
+  ];
+}
+function stage(pr) {
+  if (isFb(pr)) return fbStage(pr);
+  const live = (pr.pos || []).filter(LIVE);
+  const md = live.some(p => p.md || ['MD Approved', 'Vendor Verified', 'Partially Received', 'Received', 'Closed (Short)'].includes(p.status));
+  const sent = live.some(p => p.sentAt);
+  const recv = ['READY', 'CONFIRMED', 'ISSUE'].includes(pr.state), part = pr.state === 'PARTIAL';
+  const conf = (pr.confirmations || []).slice(-1)[0];
+
+  const reqd = { p: parseAt(pr.createdAt || pr.requestDate), who: pr.requestedBy || '', rem: pr.purpose || '' };
+  const appr = pr.rejection ? { p: parseAt(pr.rejection.at), who: whoOf(pr.rejection), rem: pr.rejection.remarks || '' }
+    : pr.gmSign ? { p: parseAt(pr.gmSign.at), who: whoOf(pr.gmSign), rem: pr.gmSign.remarks || (pr.storeSign && pr.storeSign.remarks) || '' } : null;
+  // Ordered: the MD's approval; before that, the PO being made (the half step).
+  const ord = md ? pickAt(live.filter(p => p.md).map(p => ({ at: p.md.at, who: whoOf(p.md), rem: p.md.remarks || (p.gm && p.gm.remarks) || shortNo(p.poNo, 'PO') })))
+    : live.length ? pickAt(live.map(p => ({ at: p.createdAt || p.poDate, who: '', rem: shortNo(p.poNo, 'PO') + ' made, waiting for approval' }))) : null;
+  // Sent: when it went to the vendor; the remark is the latest vendor follow-up, if any.
+  let snt = sent ? pickAt(live.filter(p => p.sentAt).map(p => ({ at: p.sentAt, who: p.vendor || '', rem: '' }))) : null;
+  if (snt) {
+    const fu = pickAt(live.reduce((a, p) => a.concat((p.followups || []).map(f => ({ at: f.at, f }))), []), true);
+    if (fu) snt.rem = (fu.f.revisedDate ? 'New date ' + fD(fu.f.revisedDate) + (fu.f.remarks ? ': ' : '') : '') + (fu.f.remarks || '');
+    if (!snt.rem) snt.rem = snt.who;
+  }
+  const lots = live.reduce((a, p) => a.concat((p.inwards || []).map(w => ({ at: w.createdAt || w.date }))), [])
+    .concat((pr.looseInwards || []).map(w => ({ at: w.createdAt || w.date })));
+  let rcv = (recv || part) ? pickAt(lots, true) : null;
+  if (rcv) { const pct = receivedPct(pr); rcv.rem = (lots.length > 1 ? lots.length + ' lots' : '1 lot') + (part && pct != null ? ' · ' + pct + '%' : ''); }
+  const cnf = conf && (pr.state === 'CONFIRMED' || pr.state === 'ISSUE')
+    ? { p: parseAt(conf.at), who: conf.by || '', rem: conf.remarks || ('Quality ' + (conf.qualityOk ? 'OK' : 'not OK') + ', Qty ' + (conf.quantityOk ? 'OK' : 'not OK')) } : null;
+
+  const st = (t, s, x) => Object.assign({ t, s }, x && x.p ? { at: x.p, who: x.who || '', rem: x.rem || '' } : {});
+  return [
+    st('Requested', 'done', reqd),
+    st('Approved', (pr.gmSign || live.length) ? 'done' : (pr.state === 'REJECTED' ? 'bad' : ''), appr),
+    st('Ordered', md ? 'done' : (live.length ? 'half' : ''), ord),
+    st('Sent to vendor', sent ? 'done' : '', snt),
+    st('Received', recv ? 'done' : (part ? 'half' : ''), rcv),
+    st('Confirmed', pr.state === 'CONFIRMED' ? 'done' : (pr.state === 'ISSUE' ? 'bad' : ''), cnf)
+  ];
+}
+// Short date + time for under a step ("25 Oct 26" / "3:57 PM"); the tooltip has the full stamp.
+const fStepD = d => d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: '2-digit' });
+const fStepT = d => d.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', hour12: true });
+function progHtml(pr) {
+  return '<div class="prog">' + stage(pr).map(s => {
+    if (!s.at) return `<div class="st ${s.s}">${s.t}</div>`;
+    const tip = [s.t, fFull(s.at), s.who ? 'by ' + s.who : '', s.rem].filter(Boolean).join(' · ');
+    return `<div class="st ${s.s}" title="${esc(tip)}">${s.t}<span class="sd">${esc(fStepD(s.at.d))}${s.at.t ? `<i>${esc(fStepT(s.at.d))}</i>` : ''}</span>${s.rem ? `<span class="sr">${esc(s.rem)}</span>` : ''}</div>`;
+  }).join('') + '</div>';
+}
+// Received share across this PR's PO lines (by the line's billing basis).
+function receivedPct(pr) {
+  let o = 0, g = 0;
+  (pr.pos || []).filter(LIVE).forEach(p => (p.lines || []).forEach(l => {
+    const wt = String(l.basis || '').toUpperCase() === 'WEIGHT' && num(l.orderedWt) > 0;
+    const ord = wt ? num(l.orderedWt) : num(l.ordered), got = wt ? num(l.receivedWt) : num(l.received);
+    if (ord > 0) { o += 1; g += Math.min(1, got / ord); }
+  }));
+  return o ? Math.round(g / o * 100) : null;
+}
+// When to expect it: the latest revised date a vendor gave, else the PO's delivery date.
+function eta(pr) {
+  let best = null, revised = 0;
+  (pr.pos || []).filter(p => LIVE(p) && !['Received', 'Closed (Short)'].includes(p.status)).forEach(p => {
+    const fu = (p.followups || []).filter(f => f.revisedDate); revised += fu.length;
+    const d = fu.length ? fu[fu.length - 1].revisedDate : p.deliveryDate;
+    const pd = parseAt(d); if (pd && (!best || pd.d > best)) best = pd.d;
+  });
+  return best ? { d: best, revised } : null;
+}
+function itemsSummary(pr) {
+  const it = (pr.items || []).map(x => x.item).filter(Boolean);
+  if (!it.length) return '<span class="muted">No items listed</span>';
+  return esc(it.slice(0, 2).join(', ')) + (it.length > 2 ? ` <span class="muted">+${it.length - 2} more</span>` : '');
+}
+
+/* ── List ───────────────────────────────────────────────────────────── */
+const TABS = [
+  { k: 'action', t: 'Needs your action' }, { k: 'items', t: 'Item Requests' }, { k: 'progress', t: 'In progress' },
+  { k: 'done', t: 'Completed' }, { k: 'rejected', t: 'Rejected' }, { k: 'all', t: 'All' }
+];
+function renderTabs() {
+  const n = k => k === 'items' ? sirOpenCount() : k === 'all' ? DATA.length : DATA.filter(p => (STATE[p.state] || {}).tab === k).length;
+  $('tabs').innerHTML = TABS.filter(x => x.k !== 'items' || SIR_ON).map(x => `<button class="tab ${TAB === x.k ? 'on' : ''} ${x.k === 'action' && n('action') ? 'act' : ''}" onclick="setTab('${x.k}')">${x.t}<b>${n(x.k)}</b></button>`).join('');
+}
+function setTab(k) { TAB = k; try { sessionStorage.setItem('mr_tab', k); } catch (e) {} renderTabs(); renderList(); }
+function matches(pr, q) {
+  if (!q) return true;
+  const hay = [pr.reqNo, pr.department, pr.purpose, pr.notes, pr.purchaser, ...(pr.items || []).map(i => i.item + ' ' + (i.desc || '') + ' ' + (i.spec || '')),
+               ...(pr.pos || []).map(p => p.poNo + ' ' + (p.vendor || ''))].join(' ').toUpperCase();
+  return q.split(/\s+/).every(w => hay.includes(w));
+}
+function renderList() {
+  const q = $('q').value.trim().toUpperCase();
+  if (TAB === 'items') { if (SIR_ON) return sirRender(q); TAB = 'action'; }
+  const list = DATA.filter(p => (TAB === 'all' || (STATE[p.state] || {}).tab === TAB) && matches(p, q));
+  if (!list.length) {
+    const why = q ? 'Nothing matches your search.' : ({ action: 'Nothing needs your action right now.', progress: 'No request is in progress.', done: 'No completed requests yet.', rejected: 'No rejected requests.', all: 'You have not raised any Purchase Requirement yet.' })[TAB];
+    $('list').innerHTML = `<div class="empty">${why}${!q && !DATA.length ? '<div style="margin-top:14px"><button class="btn pri sm" onclick="' + (SIR_ON && !canNewPr() ? 'sirOpen()' : 'openPrForm()') + '">Raise a new request</button></div>' : ''}</div>`; return;
+  }
+  $('list').innerHTML = list.map(pr => {
+    const st = STATE[pr.state] || { chip: 'c-mut', label: pr.state };
+    const pct = receivedPct(pr), e = eta(pr), act = STATE[pr.state] && STATE[pr.state].tab === 'action';
+    const lab = (pr.state === 'PARTIAL' && pct != null ? `Partly received · ${pct}%` : st.label) + (CONF_PEND[pr.reqNo] ? ' · saving…' : '');
+    const etaH = e && !['READY', 'CONFIRMED', 'ISSUE', 'REJECTED'].includes(pr.state)
+      ? `<div class="eta ${e.d < new Date(new Date().toDateString()) ? 'late' : ''}">Expected by ${fDate(e.d)}${e.revised ? ` · vendor revised ${e.revised}×` : ''}${e.d < new Date(new Date().toDateString()) ? ' · overdue' : ''}</div>` : '';
+    const fb = isFb(pr) || String(pr.purchaser || '').trim().toUpperCase() === 'FIELD BOY';
+    return `<div class="card ${act ? 'act' : ''} ${fb ? 'fb' : ''}" onclick="openDetail('${esc(pr.reqNo)}')">
+      <div class="row"><div class="grow"><div class="prno">${esc(shortNo(pr.reqNo, 'PR'))} <span class="muted" style="font-size:11px;font-weight:600">${esc(pr.reqNo)}</span>${fb ? '<span class="fbtag">Field Boy</span>' : ''}${pr.behalf ? '<span class="fbtag">For ' + esc((pr.behalfOf || {}).name || '-') + '</span>' : ''}</div>
+      <div class="meta">${esc(fD(pr.requestDate || pr.createdAt))}${pr.department ? ' · ' + esc(pr.department) : ''}${(pr.pos || []).length ? ' · ' + (pr.pos || []).map(p => esc(shortNo(p.poNo, 'PO'))).join(', ') : ''}</div></div>
+      <span style="display:flex;flex-direction:column;align-items:flex-end;gap:6px"><span class="chip ${st.chip}">${esc(lab)}</span>${pr.canEdit ? `<button class="cedit" onclick="event.stopPropagation();openPrForm('${esc(pr.reqNo)}')">${pr.state === 'REJECTED' ? 'Edit &amp; resend' : 'Edit PR'}</button>` : ''}</span></div>
+      <div class="items">${itemsSummary(pr)}</div>
+      <div class="pur">Purchaser: ${pr.purchaser ? `<b>${esc(pr.purchaser)}</b>` : '<span class="muted">not assigned yet</span>'}</div>${etaH}${progHtml(pr)}
+      ${act && pr.state === 'READY' ? '<div class="note n-warn" style="margin:10px 0 0;padding:8px 12px;font-size:12px">All material has arrived. Tap to confirm you received it.</div>' : ''}
+      ${pr.state === 'FB_APPROVAL' ? `<div class="note n-warn" style="margin:10px 0 0;padding:8px 12px;font-size:12px">The Field Boy has sent ${fbCount(pr).sent} item(s) with photos. Tap to approve them or send them back.</div>` : ''}
+    </div>`;
+  }).join('');
+}
+
+/* ── Detail ─────────────────────────────────────────────────────────── */
+function openDetail(reqNo) {
+  const pr = DATA.find(p => p.reqNo === reqNo); if (!pr) return;
+  OPEN = reqNo;
+  const st = STATE[pr.state] || { chip: 'c-mut', label: pr.state };
+  $('dTitle').textContent = shortNo(pr.reqNo, 'PR') + '  ·  ' + pr.reqNo;
+  $('dSub').textContent = [fD(pr.requestDate || pr.createdAt), pr.department, pr.priority].filter(Boolean).join(' · ');
+  $('dChip').innerHTML = `<span class="chip ${st.chip}">${esc(st.label)}</span>`;
+  $('dBody').innerHTML = behalfNote(pr) + actionBox(pr) + editBox(pr) + `<div class="sec"><h3>Progress</h3><div style="padding:4px 12px 12px">${progHtml(pr)}</div></div>`
+    + itemsSec(pr) + `<div class="sec"><h3><span>Tracking</span><span class="muted" style="text-transform:none;letter-spacing:0">newest at the bottom</span></h3><ul class="tl">${timeline(pr)}</ul></div>` + infoSec(pr);
+  $('panel').classList.add('open'); $('panel').scrollTop = 0;
+  try { history.replaceState(null, '', '#' + encodeURIComponent(reqNo)); } catch (e) {}
+}
+function closeDetail() { $('panel').classList.remove('open'); OPEN = null; try { history.replaceState(null, '', location.pathname); } catch (e) {} }
+
+/* ── Field Boy PR: approve the photographed items ─────────────────────
+   FBDEC holds this screen's choices for the open PR: {lineId: {ok, remarks}}.
+   Every SENT item starts on Approve; Send back needs a reason. One PIN signs
+   the whole set (mr_fb_decide); the server checks again that each item is
+   still waiting, so a stale screen cannot decide something twice. */
+let FBDEC = { req: null, d: {} }, PIN_MODE = 'confirm';
+function fbDecInit(pr) {
+  if (FBDEC.req === pr.reqNo) return;
+  FBDEC = { req: pr.reqNo, d: {} };
+  fbLines(pr).filter(l => l.status === 'SENT').forEach(l => { FBDEC.d[l.id] = { ok: true, remarks: '' }; });
+}
+function fbPhotoTag(l, cls) {
+  return l.photo
+    ? `<img class="${cls}" src="${esc(l.photo)}" alt="" title="Tap to enlarge" onclick="event.stopPropagation();viewFbPhoto('${esc(l.id)}')">`
+    : `<div class="${cls} none">No photo</div>`;
+}
+function fbDecHtml(pr) {
+  fbDecInit(pr);
+  const lines = fbLines(pr).filter(l => l.status === 'SENT');
+  const nBack = lines.filter(l => !(FBDEC.d[l.id] || {}).ok).length;
+  return `<div class="note n-warn" id="fbDecBox"><b>The Field Boy has sent ${lines.length} item(s) for your approval.</b> Check each photo: approve it if it is what you asked for, or send it back with the reason (it goes back to the Field Boy). The Store can receive only approved items.`
+    + lines.map(l => { const d = FBDEC.d[l.id] || { ok: true, remarks: '' };
+        return `<div class="fbi ${d.ok ? '' : 'fb-sentback'}">${fbPhotoTag(l, 'fbp')}
+          <div class="grow"><b style="color:var(--ink)">${esc(l.item || '-')}</b><div class="muted" style="font-size:12px">${nfmt(l.qty)} ${esc(l.uom || '')}${l.spec ? ' · ' + esc(l.spec) : ''}</div>
+          <div class="seg2"><button class="${d.ok ? 'on ok' : ''}" onclick="fbDecSet('${esc(l.id)}',true)">Approve</button><button class="${d.ok ? '' : 'on bad'}" onclick="fbDecSet('${esc(l.id)}',false)">Send back</button></div>
+          ${d.ok ? '' : `<textarea rows="2" placeholder="Why is it being sent back? (required)" oninput="fbDecRem('${esc(l.id)}',this.value)">${esc(d.remarks)}</textarea>`}</div></div>`; }).join('')
+    + `<div class="err" id="fbDecErr"></div><div class="cta" style="margin-top:6px"><span class="muted" style="font-size:12px">${lines.length - nBack} approve · ${nBack} send back</span><button class="btn pri" onclick="fbDecSubmit()">Submit with my PIN</button></div></div>`;
+}
+function fbDecRender() { const pr = DATA.find(p => p.reqNo === OPEN), box = $('fbDecBox'); if (pr && box) box.outerHTML = fbDecHtml(pr); }
+function fbDecSet(id, ok) { if (FBDEC.d[id]) { FBDEC.d[id].ok = ok; fbDecRender(); } }
+function fbDecRem(id, v) { if (FBDEC.d[id]) FBDEC.d[id].remarks = v; }
+function fbDecSubmit() {
+  const ids = Object.keys(FBDEC.d);
+  if (!ids.length) return;
+  if (ids.some(id => !FBDEC.d[id].ok && !String(FBDEC.d[id].remarks || '').trim())) return $('fbDecErr').textContent = 'Write the reason for every item you send back.';
+  const back = ids.filter(id => !FBDEC.d[id].ok).length;
+  PIN_MODE = 'fb';
+  $('pinSub').textContent = `Approve ${ids.length - back} item(s)` + (back ? `, send back ${back}` : '') + '. Your own login PIN signs this decision.';
+  $('pinIn').value = ''; $('pinErr').textContent = ''; openSheet('pinSheet'); setTimeout(() => $('pinIn').focus(), 50);
+}
+async function submitFbDecision() {
+  const pin = $('pinIn').value.trim();
+  if (!/^\d{4,8}$/.test(pin)) return $('pinErr').textContent = 'Enter your 4 to 8 digit PIN.';
+  const b = $('pinBtn'); b.disabled = true; b.innerHTML = '<span class="spin"></span> Submitting';
+  const dec = {}; Object.keys(FBDEC.d).forEach(id => { dec[id] = { ok: !!FBDEC.d[id].ok, remarks: String(FBDEC.d[id].remarks || '').trim() }; });
+  const res = await rpc('mr_fb_decide', { p_pin: pin, p_req_no: OPEN, p_decisions: dec, p_remarks: null });
+  b.disabled = false; b.textContent = 'Submit';
+  if (!res.ok) {
+    if (res.error === 'PIN_INVALID' || res.error === 'TOO_MANY_ATTEMPTS') { $('pinErr').innerHTML = errText(res); $('pinIn').value = ''; return; }
+    closeSheet('pinSheet'); return message('Not submitted', errText(res), true);
+  }
+  closeSheet('pinSheet');
+  const reqNo = OPEN; FBDEC = { req: null, d: {} };
+  await load(false); if (DATA.some(p => p.reqNo === reqNo)) openDetail(reqNo);
+  message('Saved', `Approved ${res.data.approved} item(s)` + (res.data.sentBack ? `, sent back ${res.data.sentBack} to the Field Boy` : '') + '.', false);
+}
+function viewFbPhoto(id) {
+  const pr = DATA.find(p => p.reqNo === OPEN) || DATA.find(p => fbLines(p).some(l => l.id === id));
+  const l = pr && fbLines(pr).find(x => x.id === id); if (!l || !l.photo) return;
+  $('msgBody').innerHTML = `<h2 style="margin:0 0 10px">${esc(l.item || 'Item')}</h2><img src="${esc(l.photo)}" style="max-width:100%;border-radius:10px" alt="">`
+    + (l.photoAt ? `<div class="muted" style="margin-top:6px;font-size:12px">Photo: ${esc(fFull(parseAt(l.photoAt)))}</div>` : '');
+  openSheet('msgSheet');
+}
+// The Field Boy PR's box at the top of the detail.
+function fbActionBox(pr) {
+  const c = fbCount(pr);
+  if (pr.state === 'FB_APPROVAL') return fbDecHtml(pr);
+  if (pr.state === 'FB_DONE') return `<div class="note n-ok"><b>Done.</b> ${pr.field.legacyDone ? 'Completed by the Field Boy.' : 'You approved every item and the Field Boy confirmed' + (pr.field.confirm && pr.field.confirm.at ? ' on ' + esc(fFull(parseAt(pr.field.confirm.at))) : '') + '.'}</div>`;
+  if (pr.state === 'FB_APPROVED') return `<div class="note n-blue"><b>You approved all ${c.total} item(s).</b> Waiting for the Store to receive them; then you confirm receipt here.</div>`;
+  if (pr.state === 'FB_RECEIVING') return `<div class="note n-blue"><b>Partly received in Store.</b> You can confirm receipt once every item has come in full.</div>`;
+  return `<div class="note n-blue"><b>The Field Boy is buying your items.</b> ${c.photo}/${c.total} photographed${c.approved ? ', ' + c.approved + ' approved' : ''}${c.back ? ', <b>' + c.back + ' sent back by you</b>' : ''}. You will be asked to approve each item with its photo.${c.approved < c.total ? ' Need a different qty, or an item no longer? Change it under <b>Items</b> below (not for approved items).' : ''}</div>`;
+}
+// Items of a Field Boy PR: what was asked, its photo, where it stands.
+function fbItemsSec(pr) {
+  const lab = { NEW: ['c-mut', 'Not bought yet'], PHOTO: ['c-pri', 'Photo taken'], SENT: ['c-warn', 'Waiting for you'], APPROVED: ['c-ok', 'Approved'], REJECTED: ['c-bad', 'Sent back'] };
+  const can = fbItemEditable(pr), many = fbLines(pr).length > 1;
+  const rows = fbLines(pr).map(l => { const s = lab[l.status] || lab.NEW, d = l.decision || {};
+    const act = can && l.status !== 'APPROVED'
+      ? `<div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap"><button class="cedit" onclick="openFbItem('${esc(l.id)}','QTY')">✎ Qty</button>${many ? `<button class="cedit" style="border-color:#fecaca;background:#fef2f2;color:#b91c1c" onclick="openFbItem('${esc(l.id)}','DELETE')">✕ Delete</button>` : ''}</div>` : '';
+    return `<tr><td><b>${esc(l.item || '-')}</b>${l.spec ? `<div class="muted" style="font-size:11px">${esc(l.spec)}</div>` : ''}${act}</td><td class="n">${nfmt(l.qty)} ${esc(l.uom || '')}</td>
+      <td>${l.photo ? fbPhotoTag(l, 'fbthumb') : '<span class="muted">–</span>'}</td>
+      <td><span class="chip ${s[0]}">${s[1]}</span>${d.remarks ? `<div class="muted" style="font-size:11px;margin-top:3px">“${esc(d.remarks)}”</div>` : ''}</td></tr>`; }).join('');
+  const hint = can && fbLines(pr).some(l => l.status !== 'APPROVED')
+    ? `<div class="muted" style="font-size:11.5px;font-weight:600;padding:8px 12px 0">You can change the qty of an item that is not approved yet${many ? ', or delete it' : ''}. Approved items stay as they are.</div>` : '';
+  return `<div class="sec"><h3>Items</h3>${hint}<div style="overflow-x:auto"><table class="it"><thead><tr><th>Item</th><th class="n">Asked</th><th>Photo</th><th>Status</th></tr></thead><tbody>${rows || '<tr><td colspan="4" class="muted">No items listed.</td></tr>'}</tbody></table></div></div>`;
+}
+/* ── Field Boy PR: change ONE item (sql/MR_FB_ITEM_EDIT_MIGRATION.sql) ──
+   While the Field Boy is still buying, the requester may delete an item that
+   is not approved yet, or change its qty, even when other items are already
+   sent / approved (which locks Edit PR). One item at a time, own PIN, a
+   reason for a delete; the server checks every rule again (mr_fb_item_change).
+   A qty change on an item waiting for approval sends it back to the Field Boy. */
+let FBI = null;   // {req, line, act}
+function fbItemEditable(pr) {
+  return isFb(pr) && !pr.behalf && !pr.field.legacyDone && !pr.field.confirm && !(pr.confirmations || []).length
+    && !['FB_DONE', 'CONFIRMED', 'ISSUE', 'REJECTED'].includes(pr.state);
+}
+function openFbItem(id, act) {
+  const pr = DATA.find(p => p.reqNo === OPEN), l = pr && fbLines(pr).find(x => x.id === id);
+  if (!l || !fbItemEditable(pr) || l.status === 'APPROVED') return message('Cannot be changed', ERR.LINE_APPROVED, true);
+  FBI = { req: pr.reqNo, line: l, act };
+  const del = act === 'DELETE';
+  $('fiTitle').textContent = del ? 'Delete this item?' : 'Change the qty';
+  $('fiSub').innerHTML = `<b>${esc(l.item || '-')}</b> · now ${nfmt(l.qty)} ${esc(l.uom || '')} · ${esc(pr.reqNo)}`;
+  $('fiQtyBox').style.display = del ? 'none' : '';
+  $('fiQty').value = del ? '' : String(num(l.qty));
+  $('fiUom').textContent = l.uom || '';
+  $('fiRemLbl').innerHTML = del ? 'Reason <i>*</i>' : 'Remarks (optional)';
+  $('fiRem').value = ''; $('fiErr').textContent = '';
+  $('fiNote').innerHTML = del ? 'The item is taken off this request. The Field Boy sees it in the request\'s history.'
+    : (l.status === 'SENT' ? 'This item is waiting for your approval. After the change it goes back to the Field Boy, who sends it again.' : 'The Field Boy buys the new qty.');
+  $('fiGo').textContent = del ? 'Delete item' : 'Save qty';
+  $('fiGo').className = 'btn pri';
+  if (del) $('fiGo').style.background = 'var(--bad)'; else $('fiGo').style.background = '';
+  openSheet('fbItemSheet');
+  setTimeout(() => (del ? $('fiRem') : $('fiQty')).focus(), 50);
+}
+function fbItemNext() {
+  if (!FBI) return;
+  const del = FBI.act === 'DELETE', rem = $('fiRem').value.trim();
+  if (del && rem.length < 3) return $('fiErr').textContent = 'Please write why this item is not needed.';
+  if (!del) {
+    const q = num($('fiQty').value);
+    if (!(q > 0)) return $('fiErr').textContent = 'Qty must be more than 0.';
+    if (q === num(FBI.line.qty)) return $('fiErr').textContent = 'The qty is the same as now.';
+    FBI.qty = q;
+  }
+  FBI.rem = rem;
+  closeSheet('fbItemSheet');
+  PIN_MODE = 'fbitem';
+  $('pinSub').textContent = (del ? 'Delete ' + (FBI.line.item || 'this item') : 'Change ' + (FBI.line.item || 'this item') + ' to ' + nfmt(FBI.qty) + ' ' + (FBI.line.uom || ''))
+    + '. Your own login PIN signs this change.';
+  $('pinIn').value = ''; $('pinErr').textContent = ''; openSheet('pinSheet'); setTimeout(() => $('pinIn').focus(), 50);
+}
+async function submitFbItem() {
+  if (!FBI) return closeSheet('pinSheet');
+  const pin = $('pinIn').value.trim();
+  if (!/^\d{4,8}$/.test(pin)) return $('pinErr').textContent = 'Enter your 4 to 8 digit PIN.';
+  const b = $('pinBtn'); b.disabled = true; b.innerHTML = '<span class="spin"></span> Saving';
+  const res = await rpc('mr_fb_item_change', { p_pin: pin, p_req_no: FBI.req, p_line_id: FBI.line.id, p_action: FBI.act,
+                                               p_qty: FBI.act === 'QTY' ? FBI.qty : null, p_reason: FBI.rem || null });
+  b.disabled = false; b.textContent = 'Submit';
+  if (!res.ok) {
+    if (res.error === 'PIN_INVALID' || res.error === 'TOO_MANY_ATTEMPTS') { $('pinErr').innerHTML = errText(res); $('pinIn').value = ''; return; }
+    if (res.error === 'NO_MIGRATION') res.error = 'NO_FBI_MIGRATION';
+    closeSheet('pinSheet'); return message('Not saved', errText(res), true);
+  }
+  closeSheet('pinSheet');
+  const reqNo = FBI.req, d = res.data; FBI = null;
+  await load(false); if (DATA.some(p => p.reqNo === reqNo)) openDetail(reqNo);
+  message('Saved', d.action === 'DELETE' ? `<b>${esc(d.item)}</b> is taken off the request.`
+    : `<b>${esc(d.item)}</b>: qty changed from ${nfmt(d.from)} to <b>${nfmt(d.to)}</b>.${d.backToFieldBoy ? ' It has gone back to the Field Boy to send again.' : ''}`, false);
+}
+// Tracking line of a Field Boy PR: raised, each send, each decision, store entries, confirm.
+function fbTimeline(pr) {
+  const ev = [], q = s => s ? `<div class="q">“${esc(s)}”</div>` : '';
+  const add = (at, cls, t, who, body) => { const p = parseAt(at); if (p) ev.push({ p, cls, t, who, body }); };
+  add(pr.createdAt || pr.requestDate, 'done', 'Request raised', 'by ' + esc(pr.requestedBy || 'you'), (pr.items || []).length + ' item(s)' + (pr.requiredBy ? ' · needed by ' + esc(fD(pr.requiredBy)) : '') + ' · bought by the Field Boy, no PO');
+  editEvents(pr, add, q);
+  fbHist(pr).forEach(h => {
+    if (h.ev === 'SENT') add(h.at, 'fu', 'Sent for your approval', 'by ' + esc(h.by || 'Field Boy'), (h.count || 0) + ' item(s) with photos' + ((h.items || []).filter(Boolean).length ? '<ul class="lst">' + h.items.filter(Boolean).map(n => `<li>${esc(n)}</li>`).join('') + '</ul>' : ''));
+    else if (h.ev === 'DECIDED') add(h.at, h.sentBack ? 'bad' : 'me', h.sentBack ? 'You decided (some sent back)' : 'You approved', 'by ' + esc(h.by || 'you'), `Approved: <b>${h.approved || 0}</b> · Sent back: <b>${h.sentBack || 0}</b>` + q(h.remarks));
+    else if (h.ev === 'CONFIRMED') add(h.at, 'done', 'Confirmed by the Field Boy: done', 'by ' + esc(h.by || 'Field Boy'), '');
+    // One item taken off / its qty changed (by you here, or from the ERP's PO desk).
+    else if (h.ev === 'CANCELLED') add(h.at, 'bad', (h.wholePr ? 'PR cancelled (only item): ' : 'Item cancelled: ') + esc((h.items || []).join(', ')), 'by ' + esc(h.by || ''), (h.qty != null ? nfmt(h.qty) + ' ' + esc(h.uom || '') : '') + q(h.remarks));
+    else if (h.ev === 'DELETED') add(h.at, 'bad', 'Item deleted: ' + esc((h.items || []).join(', ')), 'by ' + esc(h.by || ''), (h.qty != null ? nfmt(h.qty) + ' ' + esc(h.uom || '') : '') + q(h.remarks));
+    else if (h.ev === 'QTY') add(h.at, 'me', 'Qty changed: ' + esc((h.items || []).join(', ')), 'by ' + esc(h.by || 'you'),
+      `${nfmt(h.from)} → <b>${nfmt(h.to)}</b> ${esc(h.uom || '')}${h.wasSent ? ' · <span class="muted">sent back to the Field Boy to send again</span>' : ''}` + q(h.remarks));
+  });
+  // Each sent-back item's own reason, at the moment it was decided.
+  fbLines(pr).forEach(l => { const d = l.decision || {}; if (l.status === 'REJECTED' && d.at) add(d.at, 'bad', 'Sent back: ' + esc(l.item || ''), 'by ' + esc(d.by || 'you'), q(d.remarks)); });
+  (pr.looseInwards || []).forEach(w => {
+    add(w.createdAt || w.date, 'recv', 'Received in Store', 'Store entry ' + esc(shortNo(w.docNo)), w.items && w.items.length ? '<ul class="lst">' + w.items.map(x => `<li>${esc(x.item || '')}: <b>${nfmt(x.qty)} ${esc(x.uom || '')}</b></li>`).join('') + '</ul>' : '');
+    if (w.informed) add(w.informed.at, 'done', 'Store informed you', 'by ' + esc(w.informed.by || 'Store'), '');
+  });
+  (pr.confirmations || []).forEach(cf => add(cf.at, cf.outcome === 'OK' ? 'me' : 'bad', cf.outcome === 'OK' ? 'You confirmed receipt' : 'You reported a problem', 'by ' + esc(cf.by || 'you'),
+    `Quality: <b>${cf.qualityOk ? 'OK' : 'Not OK'}</b> · Quantity: <b>${cf.quantityOk ? 'OK' : 'Not OK'}</b>${q(cf.remarks)}${cf.hasPhoto ? `<div style="margin-top:5px"><button class="lnk" onclick="viewPhoto(${Number(cf.id)})">View photo</button></div>` : ''}`));
+  ev.sort((a, b) => a.p.d - b.p.d);
+  // Still to come, in the order of the five steps.
+  const c = fbCount(pr), next = [];
+  if (!['FB_DONE', 'REJECTED', 'CONFIRMED'].includes(pr.state)) {
+    if (!c.photo) next.push('Pickup: Field Boy photographs the items');
+    if (c.approved < c.total) next.push('Your approval');
+    if (!pr.field.allReceived) next.push('Received in Store (approved items)');
+    next.push('Your confirmation of receipt');
+  }
+  return ev.map(e => `<li class="ev ${e.cls}"><span class="dot"></span><div class="t">${e.t}</div><div class="w">${esc(fFull(e.p))}${e.p.t ? ' · ' + ago(e.p.d) : ''}${e.who ? ' · ' + e.who : ''}</div>${e.body ? `<div class="d">${e.body}</div>` : ''}</li>`).join('')
+       + next.map(t => `<li class="ev next"><span class="dot"></span><div class="t">${esc(t)}</div><div class="w">Pending</div></li>`).join('');
+}
+
+/* ══ FIELD BOY ROUNDS (2026-12-03, sql/FIELD_BOY_ROUNDS_MIGRATION.sql) ══
+   A Field Boy PR made after the migration is bought in ROUNDS: per item the
+   Field Boy fills the delivery date + time, supplier, qty, rate, GST and a
+   photo, and sends it here. You approve each round with your PIN, or send it
+   back with a reason; a partly bought item gets its next round by itself.
+   You may add 1-3 REFERENCE photos per item (what you want), until its first
+   purchase is approved. pr.fbr = this PR's rounds (mr_fbr_list); a PR without
+   it keeps the older photo / tick screens above. */
+let FBRD = null;   // the round being decided: {id, ok, remarks}
+const FBR_ST = { OPEN: ['c-mut', 'Field Boy is buying'], SENT: ['c-warn', 'Waiting for you'], APPROVED: ['c-ok', 'Approved'], REJECTED: ['c-bad', 'Sent back'] };
+const fbrMoney = v => '₹' + num(v).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const fbrWithGst = r => num(r.amount) + num(r.gstAmount);
+const fbrWhen = v => { const p = parseAt(v); return p ? fFull(p) : ''; };
+if (typeof ERR !== 'undefined') Object.assign(ERR, {
+  TOO_MANY: 'An item can have at most 3 reference photos.',
+  LOCKED: 'A purchase of this item is already approved, so its reference photos cannot change now.',
+  NOT_NEW_FLOW: 'This request uses the older Field Boy screens.',
+  BAD_VALUE: 'That photo could not be used. Please try again.'
+});
+// One call for every Field Boy PR of the list; the answer is part of the auto-sync signature.
+async function fbrMrLoad_(list) {
+  const nos = (list || []).filter(p => p && p.fieldBoy).map(p => p.reqNo);
+  if (!nos.length) return '';
+  const res = await rpc('mr_fbr_list', { p_req_nos: nos });
+  if (!res.ok) return '';            // no migration / no network: the older screens stay
+  const prs = res.data.prs || {};
+  list.forEach(p => { if (prs[p.reqNo]) p.fbr = prs[p.reqNo]; });
+  return JSON.stringify(prs);
+}
+const fbrMrCur_ = (pr, lineId) => { const l = (pr.fbr.rounds || []).filter(r => r.lineId === lineId); return l[l.length - 1] || null; };
+function fbrMrCount_(pr) {
+  const lines = (pr.fbr && pr.fbr.lines) || [], rounds = (pr.fbr && pr.fbr.rounds) || [];
+  return {
+    total: lines.length,
+    photo: lines.filter(l => rounds.some(r => r.lineId === l.lineId && r.sentAt)).length,
+    sent: rounds.filter(r => r.status === 'SENT').length,
+    approved: lines.filter(l => num(l.purchased) > 0 && num(l.pending) <= 0).length,
+    back: lines.filter(l => { const c = fbrMrCur_(pr, l.lineId); return c && c.status === 'REJECTED'; }).length
+  };
+}
+function fbrMrRoundInfo_(r) {
+  return `${nfmt(r.qty)} ${esc(r.uom || '')} · ${esc(r.supplierName || '-')}${r.supplierTemp ? ' <span class="muted">(not in Supplier Master' + (r.supplierMobile ? ', ' + esc(r.supplierMobile) : '') + ')</span>' : ''}`
+    + `<br>Rate ${fbrMoney(r.listPrice)}${num(r.discountPct) ? ' − ' + nfmt(r.discountPct) + '%' : ''} · GST ${nfmt(r.gstPct)}% · ${esc(r.billBasis === 'WEIGHT' ? 'on weight ' + nfmt(r.weight) + ' kg' : 'on qty')}`
+    + `<br>Amount <b>${fbrMoney(fbrWithGst(r))}</b> incl. GST${r.dueAt ? ' · Delivery ' + esc(fbrWhen(r.dueAt)) : ''}`;
+}
+// The box at the top: the purchases waiting for you, each with Approve / Send back.
+function fbrMrBox_(pr) {
+  const c = fbrMrCount_(pr), sent = (pr.fbr.rounds || []).filter(r => r.status === 'SENT');
+  if (pr.state === 'FB_DONE') return `<div class="note n-ok"><b>Done.</b> Every item was bought, approved by you and confirmed by the Field Boy.</div>`;
+  if (!sent.length) {
+    return `<div class="note n-blue"><b>The Field Boy is buying your items.</b> ${c.approved}/${c.total} fully bought and approved${c.back ? ', <b>' + c.back + ' sent back by you</b>' : ''}. `
+      + `Each purchase comes here for your approval. You can add reference photos of what you want under <b>Items</b>.</div>`;
+  }
+  return `<div class="note n-warn" id="fbrDecBox"><b>The Field Boy has sent ${sent.length} purchase(s) for your approval.</b> Check each photo and figure: approve it, or send it back with the reason.`
+    + sent.map(r => `<div class="fbi">${r.photoUrl ? `<img class="fbp" src="${esc(r.photoUrl)}" alt="" onclick="window.open(this.src,'_blank')">` : '<div class="fbp none">No photo</div>'}
+        <div class="grow"><b style="color:var(--ink)">${esc(r.itemName || '-')}</b>${r.roundNo > 1 ? ' <span class="chip c-mut">Round ' + r.roundNo + '</span>' : ''}
+        <div class="muted" style="font-size:12px">${fbrMrRoundInfo_(r)}</div>
+        <textarea rows="2" id="fbrRem_${esc(r.id)}" placeholder="Reason, if you send it back"></textarea>
+        <div class="seg2"><button class="on ok" data-fbr-dec="${esc(r.id)}|1" onclick="fbrMrDec_(this)">Approve</button><button data-fbr-dec="${esc(r.id)}|0" onclick="fbrMrDec_(this)">Send back</button></div></div></div>`).join('')
+    + `</div>`;
+}
+function fbrMrDec_(btn) {
+  const [id, ok] = String(btn.dataset.fbrDec || '').split('|');
+  const ta = document.getElementById('fbrRem_' + id);
+  fbrMrStart_(id, ok === '1', ta ? ta.value : '');
+}
+function fbrMrStart_(id, ok, remarks) {
+  if (!ok && !String(remarks || '').trim()) return message('Reason needed', 'Write the reason for sending it back to the Field Boy.', true);
+  FBRD = { id, ok, remarks: String(remarks || '').trim() };
+  PIN_MODE = 'fbr';
+  const sub = $('pinSub'); if (sub) sub.textContent = (ok ? 'Approve this purchase' : 'Send this purchase back') + '. Your own login PIN signs this decision.';
+  const pi = $('pinIn'); if (pi) pi.value = ''; const pe = $('pinErr'); if (pe) pe.textContent = '';
+  openSheet('pinSheet'); setTimeout(() => { const x = $('pinIn'); if (x) x.focus(); }, 50);
+}
+async function submitFbrDecision_() {
+  if (!FBRD) return closeSheet('pinSheet');
+  const pin = $('pinIn').value.trim();
+  if (!/^\d{4,8}$/.test(pin)) return $('pinErr').textContent = 'Enter your 4 to 8 digit PIN.';
+  const b = $('pinBtn'); b.disabled = true; b.innerHTML = '<span class="spin"></span> Submitting';
+  const res = await rpc('mr_fbr_decide', { p_pin: pin, p_round_id: FBRD.id, p_ok: FBRD.ok, p_remarks: FBRD.remarks || null });
+  b.disabled = false; b.textContent = 'Submit';
+  if (!res.ok) {
+    if (res.error === 'PIN_INVALID' || res.error === 'TOO_MANY_ATTEMPTS') { $('pinErr').innerHTML = errText(res); $('pinIn').value = ''; return; }
+    closeSheet('pinSheet'); return message('Not submitted', errText(res), true);
+  }
+  closeSheet('pinSheet');
+  const reqNo = OPEN, okd = FBRD.ok; FBRD = null;
+  await load(false); if (DATA.some(p => p.reqNo === reqNo)) openDetail(reqNo);
+  message('Saved', okd ? 'Approved. The Store can now receive it.' + (res.data.score != null ? ' Field Boy score for it: <b>' + esc(res.data.score) + '</b>.' : '')
+                       : 'Sent back to the Field Boy.', false);
+}
+// Items: per item what was asked / bought / received, your reference photos and every purchase round.
+function fbrMrItems_(pr) {
+  const rows = ((pr.fbr && pr.fbr.lines) || []).map(l => {
+    const refs = (pr.fbr.ref || {})[l.lineId] || [], can = !l.locked && !['FB_DONE', 'CONFIRMED', 'ISSUE', 'REJECTED'].includes(pr.state);
+    const rounds = (pr.fbr.rounds || []).filter(r => r.lineId === l.lineId);
+    return `<div class="fbr-mi"><div class="fbr-mi-h"><b>${esc(l.itemName || '-')}</b><span class="muted">Asked ${nfmt(l.ordered)} ${esc(l.uom || '')} · Bought ${nfmt(l.purchased)} · Received ${nfmt(l.received)} · Pending ${nfmt(l.pending)}</span></div>
+      <div class="fbr-mi-ref"><span class="muted" style="font-size:11.5px;font-weight:700">Your reference photos</span>
+        ${refs.map(p => `<span class="fbr-rf"><img src="${esc(p.url)}" alt="" onclick="window.open(this.src,'_blank')">${can ? `<button title="Delete" data-fbr-ref-del="${esc(p.id)}" onclick="fbrMrRefDel_('${esc(p.id)}')">✕</button>` : ''}</span>`).join('')}
+        ${can && refs.length < 3 ? `<button class="cedit" data-fbr-ref-add="${esc(l.lineId)}" onclick="fbrMrPick_('${esc(l.lineId)}')">+ Reference photo</button>` : ''}
+        ${!refs.length && !can ? '<span class="muted">None</span>' : ''}</div>
+      ${rounds.length ? `<div style="overflow-x:auto"><table class="it"><thead><tr><th>Round</th><th>Bought</th><th>Status</th><th class="n">Score</th><th>Photo</th></tr></thead><tbody>`
+        + rounds.map(r => { const s = FBR_ST[r.status] || ['c-mut', r.status];
+            return `<tr><td>${r.roundNo}</td><td style="font-size:12px">${r.qty != null ? fbrMrRoundInfo_(r) : '<span class="muted">Not filled yet' + (r.dueAt ? ' · delivery ' + esc(fbrWhen(r.dueAt)) : '') + '</span>'}</td>
+              <td><span class="chip ${s[0]}">${esc(s[1])}</span>${r.decisionRemarks ? `<div class="muted" style="font-size:11px">“${esc(r.decisionRemarks)}”</div>` : ''}</td>
+              <td class="n"><b>${esc(String(r.status === 'APPROVED' && r.score != null ? r.score : r.scoreNow))}</b></td>
+              <td>${r.photoUrl ? `<img class="fbthumb" src="${esc(r.photoUrl)}" alt="" onclick="window.open(this.src,'_blank')">` : '–'}</td></tr>`; }).join('')
+        + '</tbody></table></div>' : ''}</div>`;
+  }).join('');
+  return `<div class="sec"><h3>Items</h3>${rows || '<div class="muted" style="padding:12px">No items listed.</div>'}</div>`;
+}
+function fbrMrPick_(lineId) {
+  const inp = document.createElement('input');
+  inp.type = 'file'; inp.accept = 'image/*'; inp.dataset.up = 'mr-fb-ref-photo'; inp.style.display = 'none';
+  document.body.appendChild(inp);
+  inp.onchange = () => {
+    const f = inp.files && inp.files[0]; inp.remove(); if (!f) return;
+    const rd = new FileReader();
+    rd.onload = e => { const img = new Image(); img.onload = () => {
+      const cv = document.createElement('canvas'); let w = img.width, h = img.height; const mx = 1280;
+      if (w > mx || h > mx) { if (w > h) { h *= mx / w; w = mx; } else { w *= mx / h; h = mx; } }
+      cv.width = w; cv.height = h; cv.getContext('2d').drawImage(img, 0, 0, w, h);
+      fbrMrRefAdd_(lineId, cv.toDataURL('image/jpeg', 0.75));
+    }; img.onerror = () => message('Not a photo', 'That file is not a photo.', true); img.src = e.target.result; };
+    rd.readAsDataURL(f);
+  };
+  inp.click();
+}
+async function fbrMrRefAdd_(lineId, dataUrl) {
+  const link = window.sarvPhotoUpload ? await window.sarvPhotoUpload(dataUrl, 'fb_ref_photos') : null;
+  if (!link) return message('Not saved', 'The photo could not be uploaded. Please check the internet and try again.', true);
+  const res = await rpc('mr_fbr_ref_save', { p_line_id: lineId, p_url: link, p_path: '' });
+  if (!res.ok) return message('Not saved', errText(res), true);
+  const reqNo = OPEN; await load(false); if (reqNo && DATA.some(p => p.reqNo === reqNo)) openDetail(reqNo);
+}
+async function fbrMrRefDel_(id) {
+  if (!confirm('Delete this reference photo?')) return;
+  const res = await rpc('mr_fbr_ref_delete', { p_photo_id: id });
+  if (!res.ok) return message('Not deleted', errText(res), true);
+  const reqNo = OPEN; await load(false); if (reqNo && DATA.some(p => p.reqNo === reqNo)) openDetail(reqNo);
+}
+// The five-step line of a rounds PR (same steps as fbStage).
+function fbrMrStage_(pr) {
+  const c = fbrMrCount_(pr), rounds = pr.fbr.rounds || [];
+  const last = (list, k) => pickAt(list.filter(r => r[k]).map(r => ({ at: r[k], r })), true);
+  const pick = last(rounds, 'sentAt'), dec = last(rounds.filter(r => r.decidedAt), 'decidedAt');
+  const store = pickAt((pr.looseInwards || []).map(w => ({ at: w.createdAt || w.date })), true);
+  const conf = (pr.confirmations || []).slice(-1)[0];
+  const cnf = conf && ['CONFIRMED', 'ISSUE'].includes(pr.state) ? { p: parseAt(conf.at) } : null;
+  const nIn = (pr.looseInwards || []).length, full = (pr.fbr.lines || []).length > 0 && pr.fbr.lines.every(l => num(l.received) >= num(l.ordered));
+  const st = (t, s, x, rem, who) => Object.assign({ t, s }, x && x.p ? { at: x.p, rem: rem || '', who: who || '' } : {});
+  return [
+    st('Requested', 'done', { p: parseAt(pr.createdAt || pr.requestDate) }, pr.purpose || '', pr.requestedBy),
+    st('Pickup', c.photo ? 'done' : '', pick, c.total ? c.photo + '/' + c.total + ' items sent' : '', 'Field Boy'),
+    st('Approved', c.total && c.approved >= c.total ? 'done' : (c.back ? 'bad' : (c.approved || rounds.some(r => r.status === 'APPROVED') ? 'half' : '')), dec,
+       dec ? c.approved + '/' + c.total + ' fully approved' + (c.back ? ' · ' + c.back + ' sent back' : '') : '', dec && dec.r.decidedBy),
+    st('Received', full ? 'done' : (nIn ? 'half' : ''), store, nIn ? nIn + ' store entr' + (nIn > 1 ? 'ies' : 'y') + (full ? '' : ' · partly') : ''),
+    st('Confirmed', pr.state === 'CONFIRMED' ? 'done' : (pr.state === 'ISSUE' ? 'bad' : ''), cnf,
+       conf ? (conf.remarks || ('Quality ' + (conf.qualityOk ? 'OK' : 'not OK') + ', Qty ' + (conf.quantityOk ? 'OK' : 'not OK'))) : '', conf && conf.by)
+  ];
+}
+/* ══ END FIELD BOY ROUNDS ══ */
+
+// What the user can (or cannot yet) do, said plainly at the top.
+function actionBox(pr) {
+  // Field Boy PR: its own boxes, except Confirm receipt (READY / ISSUE / CONFIRMED), which is the shared one below.
+  if (isFb(pr) && !['REJECTED', 'READY', 'ISSUE', 'CONFIRMED'].includes(pr.state)) return pr.fbr ? fbrMrBox_(pr) : fbActionBox(pr);
+  const live = (pr.pos || []).filter(LIVE);
+  if (pr.state === 'READY') return `<div class="note n-warn"><b>Your material has arrived.</b> Please check it and confirm you received it (quality, quantity and a photo).<div class="cta" style="margin-top:10px"><span></span><button class="btn pri" onclick="openConfirm()">Confirm receipt</button></div></div>`;
+  if (pr.state === 'ISSUE') { const c = (pr.confirmations || []).slice(-1)[0] || {}; return `<div class="note n-bad"><b>You reported a problem</b> on ${esc(fFull(parseAt(c.at)))}${c.remarks ? ': “' + esc(c.remarks) + '”' : ''}. When it is sorted out, confirm again.<div class="cta" style="margin-top:10px"><span></span><button class="btn pri" onclick="openConfirm()">Confirm again</button></div></div>`; }
+  if (pr.state === 'CONFIRMED') { const c = (pr.confirmations || []).slice(-1)[0] || {}; return `<div class="note n-ok"><b>Confirmed by you</b> on ${esc(fFull(parseAt(c.at)))}. Thank you.${CONF_PEND[pr.reqNo] ? '<span class="syncing"><span class="spin"></span> Saving…</span>' : ''}</div>`; }
+  if (pr.state === 'PARTIAL') {
+    const open = live.filter(p => !['Received', 'Closed (Short)'].includes(p.status));
+    const pct = receivedPct(pr);
+    return `<div class="note n-blue"><b>Partly received${pct != null ? ' (' + pct + '%)' : ''}.</b> ${open.length} order${open.length > 1 ? 's are' : ' is'} still open (${open.map(p => esc(shortNo(p.poNo, 'PO'))).join(', ')}). You can confirm once everything arrives, or when the MD closes the order.</div>`;
+  }
+  // The PR's rejection is kept in pdf_snapshot.lastRejection; approvals.rejection on older rows.
+  if (pr.state === 'REJECTED') { const rj = pr.rejection || pr.lastRejection || {}; return `<div class="note n-bad"><b>This request was rejected${rj.by ? ' by ' + esc(rj.by) : ''}.</b>${rj.remarks ? ' Reason: “' + esc(rj.remarks) + '”' : ''}</div>`; }
+  if (pr.state === 'WAITING_PO') return `<div class="note n-blue"><b>Being processed.</b> Purchasing is getting quotes and preparing the order.</div>`;
+  const e = eta(pr);
+  return `<div class="note n-blue"><b>On the way.</b>${e ? ' Expected by <b>' + fDate(e.d) + '</b>' + (e.revised ? ' (date revised ' + e.revised + '× by the vendor)' : '') + '.' : ''}</div>`;
+}
+function itemsSec(pr) {
+  if (isFb(pr)) return pr.fbr ? fbrMrItems_(pr) : fbItemsSec(pr);
+  // Requested → ordered → received per item (matched by item name across this PR's live POs).
+  const recv = {}, ord = {};
+  (pr.pos || []).filter(LIVE).forEach(p => (p.lines || []).forEach(l => {
+    const k = String(l.item || '').toUpperCase(); const wt = String(l.basis || '').toUpperCase() === 'WEIGHT' && num(l.orderedWt) > 0;
+    (ord[k] = ord[k] || { q: 0, u: wt ? 'KGS' : (l.uom || '') }).q += wt ? num(l.orderedWt) : num(l.ordered);
+    (recv[k] = recv[k] || { q: 0 }).q += wt ? num(l.receivedWt) : num(l.received);
+  }));
+  const rows = (pr.items || []).map(i => {
+    const k = String(i.item || '').toUpperCase(), o = ord[k], r = recv[k];
+    const pct = o && o.q > 0 ? Math.min(100, Math.round((r ? r.q : 0) / o.q * 100)) : null;
+    return `<tr><td><b>${esc(i.item || '-')}</b>${i.spec ? `<div class="muted" style="font-size:11px">${esc(i.spec)}</div>` : ''}${i.machine ? `<div class="muted" style="font-size:11px">Machine: ${esc(i.machine)}</div>` : ''}</td>
+      <td class="n">${nfmt(i.qty)} ${esc(i.uom || '')}</td>
+      <td class="n">${o ? nfmt(o.q) + ' ' + esc(o.u) : '<span class="muted">–</span>'}</td>
+      <td class="n">${o ? nfmt(r ? r.q : 0) : '<span class="muted">–</span>'}${pct != null ? `<div class="bar"><i class="${pct < 100 ? 'part' : ''}" style="width:${pct}%"></i></div>` : ''}</td></tr>`;
+  }).join('');
+  return `<div class="sec"><h3>Items</h3><div style="overflow-x:auto"><table class="it"><thead><tr><th>Item</th><th class="n">Asked</th><th class="n">Ordered</th><th class="n">Received</th></tr></thead><tbody>${rows || '<tr><td colspan="4" class="muted">No items listed.</td></tr>'}</tbody></table></div></div>`;
+}
+function infoSec(pr) {
+  const kv = (k, v) => v ? `<div class="k">${k}</div><div class="v">${v}</div>` : '';
+  return `<div class="sec"><h3>Request details</h3><div class="kv">${kv('PR No.', esc(pr.reqNo))}${kv('Raised', esc(fFull(parseAt(pr.createdAt)) || fD(pr.requestDate)))}${kv('Required by', esc(fD(pr.requiredBy)))}${kv('Department', esc(pr.department))}${kv('Purpose', esc(pr.purpose))}${kv('Priority', esc(pr.priority))}${kv('Notes', esc(pr.notes))}${kv('Purchaser', esc(pr.purchaser))}</div></div>`;
+}
+
+/* The vertical tracking line: every step with its full date and time,
+   oldest first, then the steps still to come in grey. Several POs are
+   merged into one line, each step tagged with its PO. */
+function timeline(pr) {
+  if (isFb(pr)) return fbTimeline(pr);
+  const ev = [];
+  const add = (at, cls, t, who, body, tag) => { const p = parseAt(at); if (p) ev.push({ p, cls, t, who, body, tag }); };
+  const q = s => s ? `<div class="q">“${esc(s)}”</div>` : '';
+  const by = s => s && (s.by || s.as) ? 'by ' + esc([s.by, s.as && s.as !== s.by ? '(' + s.as + ')' : ''].filter(Boolean).join(' ')) : '';
+  add(pr.createdAt || pr.requestDate, 'done', 'Request raised', 'by ' + esc(pr.requestedBy || 'you'), (pr.items || []).length + ' item(s)' + (pr.requiredBy ? ' · needed by ' + esc(fD(pr.requiredBy)) : ''));
+  if (pr.storeSign) add(pr.storeSign.at, 'done', 'Checked by Store', by(pr.storeSign), q(pr.storeSign.remarks));
+  if (pr.gmSign) add(pr.gmSign.at, 'done', 'Request approved', by(pr.gmSign), '');
+  if (pr.rejection) add(pr.rejection.at, 'bad', 'Request rejected', by(pr.rejection), q(pr.rejection.remarks));
+  else if (pr.state === 'REJECTED' && pr.lastRejection) add(pr.lastRejection.at, 'bad', 'Request rejected', by(pr.lastRejection), q(pr.lastRejection.remarks));
+  if (pr.hold) add(pr.hold.at, 'bad', 'Put on hold', by(pr.hold), q(pr.hold.remarks));
+  editEvents(pr, add, q);
+  if (pr.vendorInfoAt) add(pr.vendorInfoAt, 'done', 'Vendor quotes collected', '', '');
+  (pr.pos || []).forEach(p => {
+    const tag = shortNo(p.poNo, 'PO');
+    add(p.createdAt || p.poDate, 'done', 'Purchase order created', '', `${esc(p.poNo)} · ${esc(p.vendor || '')}${p.deliveryDate ? '<br>Promised delivery: <b>' + esc(fD(p.deliveryDate)) + '</b>' : ''}`, tag);
+    if (p.gm) add(p.gm.at, 'done', 'Order approved by GM / CEO', by(p.gm), q(p.gm.remarks), tag);
+    if (p.md) add(p.md.at, 'done', 'Order approved by MD', by(p.md), q(p.md.remarks), tag);
+    if (p.rejection) add(p.rejection.at, 'bad', 'Order rejected', by(p.rejection), q(p.rejection.remarks), tag);
+    if (p.cancellation) add(p.cancellation.at, 'bad', 'Order cancelled', by(p.cancellation), q(p.cancellation.remarks), tag);
+    if (p.sentAt) add(p.sentAt, 'done', 'Order sent to vendor', '', esc(p.vendor || ''), tag);
+    (p.followups || []).forEach((f, i) => add(f.at, 'fu', 'Vendor follow-up' + (f.seq ? ' #' + f.seq : ' #' + (i + 1)), 'by ' + esc(f.by || f.role || 'Purchase'),
+      (f.revisedDate ? `New delivery date: <b>${esc(fD(f.revisedDate))}</b>${f.prevDate ? ' <span class="muted">(was ' + esc(fD(f.prevDate)) + ')</span>' : ''}` : '') + q(f.remarks), tag));
+    const inw = p.inwards || [];
+    inw.forEach((w, i) => {
+      const last = i === inw.length - 1 && p.status === 'Received';
+      add(w.createdAt || w.date, 'recv', last ? 'Material received in full' : 'Material received' + (inw.length > 1 ? ' (lot ' + (i + 1) + ')' : ''), 'Store entry ' + esc(shortNo(w.docNo)),
+        (w.items && w.items.length ? '<ul class="lst">' + w.items.map(x => `<li>${esc(x.item || '')}: <b>${nfmt(x.qty)} ${esc(x.uom || '')}</b>${num(x.weight) ? ' · ' + nfmt(x.weight) + ' kg' : ''}</li>`).join('') + '</ul>' : ''), tag);
+      if (w.storeCheck) add(w.storeCheck.at, 'done', 'Receipt checked by Store', by(w.storeCheck), '', tag);
+      if (w.gmCheck) add(w.gmCheck.at, 'done', 'Bill verified by GM', by(w.gmCheck), '', tag);
+      if (w.mdCheck) add(w.mdCheck.at, 'done', 'Bill verified by MD', by(w.mdCheck), '', tag);
+      if (w.informed) add(w.informed.at, 'done', 'Store informed you', 'by ' + esc(w.informed.by || 'Store'), '', tag);
+    });
+    if (p.shortClose) add(p.shortClose.at, 'done', 'Order closed by MD', by(p.shortClose), q(p.shortClose.remarks) || '<span class="muted">The rest will not come against this order.</span>', tag);
+  });
+  (pr.looseInwards || []).forEach(w => {
+    add(w.createdAt || w.date, 'recv', 'Material received (without PO)', 'Store entry ' + esc(shortNo(w.docNo)), w.items && w.items.length ? '<ul class="lst">' + w.items.map(x => `<li>${esc(x.item || '')}: <b>${nfmt(x.qty)} ${esc(x.uom || '')}</b></li>`).join('') + '</ul>' : '');
+    if (w.informed) add(w.informed.at, 'done', 'Store informed you', 'by ' + esc(w.informed.by || 'Store'), '');
+  });
+  (pr.confirmations || []).forEach(c => add(c.at, c.outcome === 'OK' ? 'me' : 'bad', c.outcome === 'OK' ? 'You confirmed receipt' : 'You reported a problem', 'by ' + esc(c.by || 'you'),
+    `Quality: <b>${c.qualityOk ? 'OK' : 'Not OK'}</b> · Quantity: <b>${c.quantityOk ? 'OK' : 'Not OK'}</b>${q(c.remarks)}${c.hasPhoto ? `<div style="margin-top:5px"><button class="lnk" onclick="viewPhoto(${Number(c.id)})">View photo</button></div>` : ''}`));
+  ev.sort((a, b) => a.p.d - b.p.d);
+
+  // Steps still to come, in grey.
+  const live = (pr.pos || []).filter(LIVE), next = [];
+  if (pr.state !== 'REJECTED' && pr.state !== 'CONFIRMED') {
+    if (!live.length) next.push('Purchase order');
+    else {
+      if (live.some(p => !(p.md || ['MD Approved', 'Vendor Verified', 'Partially Received', 'Received', 'Closed (Short)'].includes(p.status)))) next.push('Order approval');
+      if (live.some(p => !p.sentAt && !['Received', 'Closed (Short)'].includes(p.status))) next.push('Order sent to vendor');
+      if (live.some(p => !['Received', 'Closed (Short)'].includes(p.status))) { const e = eta(pr); next.push('Material receipt' + (e ? ' · expected ' + fDate(e.d) : '')); }
+    }
+    next.push('Your confirmation');
+  }
+  return ev.map(e => `<li class="ev ${e.cls}"><span class="dot"></span><div class="t">${e.t}${e.tag ? `<span class="tag">${esc(e.tag)}</span>` : ''}</div><div class="w">${esc(fFull(e.p))}${e.p.t ? ' · ' + ago(e.p.d) : ''}${e.who ? ' · ' + e.who : ''}</div>${e.body ? `<div class="d">${e.body}</div>` : ''}</li>`).join('')
+       + next.map(t => `<li class="ev next"><span class="dot"></span><div class="t">${esc(t)}</div><div class="w">Pending</div></li>`).join('');
+}
+
+/* ── Confirm receipt ─────────────────────────────────────────────────── */
+function openSheet(id) { $(id).classList.add('open'); }
+function closeSheet(id) { $(id).classList.remove('open'); }
+function openConfirm() {
+  const pr = DATA.find(p => p.reqNo === OPEN); if (!pr) return;
+  $('cfSub').textContent = pr.reqNo + ' · ' + (pr.items || []).map(i => i.item).filter(Boolean).slice(0, 3).join(', ');
+  $('cfQuality').checked = true; $('cfQuantity').checked = true; $('cfRemarks').value = ''; $('cfErr').textContent = '';
+  PHOTO = null; CONF_RETRY = null; $('cfPhoto').value = ''; $('cfPhotoImg').style.display = 'none'; $('cfPhotoTxt').style.display = '';
+  issueUi(); openSheet('confirmSheet');
+}
+function issueUi() { const issue = !$('cfQuality').checked || !$('cfQuantity').checked; $('cfIssueNote').style.display = issue ? '' : 'none'; $('cfRemReq').style.display = issue ? '' : 'none'; }
+$('cfQuality').onchange = issueUi; $('cfQuantity').onchange = issueUi;
+// 800 px JPEG, the same size every other proof photo in the ERP uses.
+function pickPhoto(inp) {
+  const f = inp.files && inp.files[0]; if (!f) return;
+  const r = new FileReader();
+  r.onload = e => { const img = new Image(); img.onload = () => { const cv = document.createElement('canvas'); let w = img.width, h = img.height; if (w > 800 || h > 800) { if (w > h) { h *= 800 / w; w = 800; } else { w *= 800 / h; h = 800; } } cv.width = w; cv.height = h; cv.getContext('2d').drawImage(img, 0, 0, w, h); PHOTO = cv.toDataURL('image/jpeg', 0.7); $('cfPhotoImg').src = PHOTO; $('cfPhotoImg').style.display = 'block'; $('cfPhotoTxt').style.display = 'none'; $('cfErr').textContent = ''; }; img.onerror = () => { $('cfErr').textContent = 'That file is not a photo.'; }; img.src = e.target.result; };
+  r.readAsDataURL(f);
+}
+function toPin() {
+  const issue = !$('cfQuality').checked || !$('cfQuantity').checked;
+  if (!PHOTO) return $('cfErr').textContent = 'Please add a photo of the material.';
+  if (issue && !$('cfRemarks').value.trim()) return $('cfErr').textContent = 'Please write what is wrong in the remarks.';
+  PIN_MODE = 'confirm'; $('pinSub').textContent = 'Your own login PIN. It signs this confirmation in your name.';
+  closeSheet('confirmSheet'); $('pinIn').value = ''; $('pinErr').textContent = ''; openSheet('pinSheet'); setTimeout(() => $('pinIn').focus(), 50);
+}
+function pinSubmit() { return PIN_MODE === 'fbr' ? submitFbrDecision_() : PIN_MODE === 'fb' ? submitFbDecision() : PIN_MODE === 'pr' ? submitPr() : PIN_MODE === 'fbitem' ? submitFbItem() : submitConfirm(); }
+/* CONFIRM = INSTANT (2026-12-16). The requester presses Confirm and sees "Confirmed" at once; the photo upload, the
+   server save (mr_confirm_receipt) and the re-read all run in the background (confSend_), nobody waits.
+   CONF_PEND = confirmations still being saved (reqNo -> job). While one is saving the PR is drawn as Confirmed (also
+   after a 5-second sync, confOverlay_ in load()). If the server refuses it, the old state comes back and the user is
+   told why: a wrong PIN opens the PIN box again with the same answers and photo. */
+const CONF_PEND = {};
+let CONF_RETRY = null, OKT_TIMER = 0;
+function confToast_(ok, phase) {
+  const t = $('okToast'); clearTimeout(OKT_TIMER);
+  if (phase === 'hide') { t.classList.remove('show'); return; }
+  t.classList.toggle('bad', !ok);
+  $('otT').textContent = ok ? 'Confirmed' : 'Problem reported';
+  $('otS').innerHTML = phase === 'saving' ? '<span class="spin"></span> Saving in the background…'
+    : ok ? 'Saved · the Store can see it' : 'Saved · the Store will look into it';
+  t.classList.add('show');
+  if (phase === 'saved') OKT_TIMER = setTimeout(() => t.classList.remove('show'), 2600);
+}
+function confShow_(reqNo) {   // redraw lists (and the open request, keeping its scroll place)
+  renderTabs(); renderList();
+  if (OPEN === reqNo && $('panel').classList.contains('open') && DATA.some(p => p.reqNo === reqNo)) { const y = $('panel').scrollTop; openDetail(reqNo); $('panel').scrollTop = y; }
+}
+function confOverlay_() {   // after a fresh read: PRs whose confirmation is still being saved stay Confirmed
+  Object.values(CONF_PEND).forEach(j => { const pr = DATA.find(p => p.reqNo === j.reqNo); if (pr) { pr.state = j.ok ? 'CONFIRMED' : 'ISSUE'; pr.confirmations = (j.was.confirmations || []).concat(j.local); } });
+}
+function submitConfirm() {
+  const pin = $('pinIn').value.trim();
+  if (!/^\d{4,8}$/.test(pin)) return $('pinErr').textContent = 'Enter your 4 to 8 digit PIN.';
+  const reqNo = OPEN, pr = DATA.find(p => p.reqNo === reqNo);
+  if (!pr || CONF_PEND[reqNo]) return;
+  const r = CONF_RETRY && CONF_RETRY.reqNo === reqNo ? CONF_RETRY : null; CONF_RETRY = null;   // after a wrong PIN: the same answers
+  const qOk = r ? r.qOk : $('cfQuality').checked, nOk = r ? r.nOk : $('cfQuantity').checked, remarks = r ? r.remarks : $('cfRemarks').value.trim();
+  const photo = r ? r.photo : PHOTO;
+  // PHOTOS IN THE BUCKET: uploaded first (once: the job's `up` keeps the link over a wrong PIN), the link sent
+  const up = r ? r.up : (PHOTO_UP && PHOTO_UP.src === PHOTO ? PHOTO_UP : (PHOTO_UP = { src: PHOTO }));
+  const ok = qOk && nOk;
+  const local = { at: new Date().toISOString(), by: (ME && ME.name) || '', qualityOk: qOk, quantityOk: nOk, remarks, _local: true };
+  const job = { reqNo, pin, qOk, nOk, remarks, photo, up, ok, local, was: { state: pr.state, confirmations: pr.confirmations } };
+  CONF_PEND[reqNo] = job;
+  pr.state = ok ? 'CONFIRMED' : 'ISSUE'; pr.confirmations = (pr.confirmations || []).concat(local);
+  closeSheet('pinSheet'); $('pinIn').value = ''; $('pinErr').textContent = '';
+  try { if (navigator.vibrate) navigator.vibrate(25); } catch (e) {}
+  confToast_(ok, 'saving'); confShow_(reqNo);
+  confSend_(job);
+}
+async function confSend_(job) {
+  const send = async list => {
+    const r = await rpc('mr_confirm_receipt', { p_pin: job.pin, p_req_no: job.reqNo, p_quality_ok: job.qOk, p_quantity_ok: job.nOk, p_photo: list[0], p_remarks: job.remarks });
+    if (!r.ok && /PHOTO/.test(r.error || '') && window.sarvIsPhotoLink && sarvIsPhotoLink(list[0])) throw { code: r.error };   // sarvPhotoSend retries with the data URL
+    return r;
+  };
+  let res = { ok: false, error: 'NET' };
+  for (let n = 0; n < 4; n++) {   // a request that never reached the server (no network) is tried again; nothing else is
+    try { res = job.photo && window.sarvPhotoSend ? await sarvPhotoSend([job.up], 'mr_receipt_photos', send) : await send([job.photo]); }
+    catch (e) { res = { ok: false, error: 'NET', detail: e && e.message }; }
+    if (res.ok || res.error !== 'NET') break;
+    await new Promise(k => setTimeout(k, 2000 * (n + 1)));
+  }
+  // A write that timed out may still have been saved: look before saying it failed.
+  if (!res.ok && res.error === 'TIMEOUT') {
+    const chk = await rpc('mr_my_requests');
+    const p = chk.ok && (chk.data.requests || []).find(x => x.reqNo === job.reqNo);
+    if (p && (p.confirmations || []).length > (job.was.confirmations || []).length) res = { ok: true, data: { outcome: job.ok ? 'OK' : 'ISSUE' } };
+  }
+  if (!res.ok && res.error === 'ALREADY_CONFIRMED') res = { ok: true, data: { outcome: job.ok ? 'OK' : 'ISSUE' } };
+  delete CONF_PEND[job.reqNo];
+  if (res.ok) {
+    confToast_(job.ok, 'saved');
+    LOAD_SIG = ''; try { await load(false); } catch (e) {}
+    confShow_(job.reqNo);
+    return;
+  }
+  // Refused: the old state comes back, and the user is told why.
+  const pr = DATA.find(p => p.reqNo === job.reqNo);
+  if (pr) { pr.state = job.was.state; pr.confirmations = job.was.confirmations; }
+  confToast_(job.ok, 'hide');
+  if (res.error === 'PIN_INVALID' || res.error === 'TOO_MANY_ATTEMPTS') {
+    CONF_RETRY = job; PIN_MODE = 'confirm';
+    $('pinSub').textContent = 'Your own login PIN. It signs this confirmation in your name.';
+    openDetail(job.reqNo); $('pinIn').value = ''; $('pinErr').innerHTML = 'Not confirmed yet. ' + errText(res); openSheet('pinSheet'); setTimeout(() => $('pinIn').focus(), 50);
+    renderTabs(); renderList();
+    return;
+  }
+  confShow_(job.reqNo);
+  message('Not confirmed', errText(res) + '<br><br>Your confirmation was <b>not</b> saved. Please try again.', true);
+}
+async function viewPhoto(id) {
+  message('Photo', '<span class="spin"></span>');
+  const res = await rpc('mr_get_photo', { p_confirmation_id: id });
+  $('msgBody').innerHTML = res.ok ? `<h2 style="margin:0 0 10px">Your photo</h2><img src="${esc(res.data.image)}" style="max-width:100%;border-radius:10px" alt="">` : `<h2 style="margin:0 0 6px">Photo</h2><div class="muted">${res.error === 'NO_PHOTO' ? 'No photo was saved.' : errText(res)}</div>`;
+}
+function message(title, html, bad) { $('msgBody').innerHTML = `<h2 style="margin:0 0 6px;color:${bad ? 'var(--bad)' : 'var(--ink)'}">${esc(title)}</h2><div style="font-weight:600;color:#334155;line-height:1.5">${html}</div>`; openSheet('msgSheet'); }
+
+/* ── New PR / Edit PR ─────────────────────────────────────────────────
+   The requester raises their own Purchase Requirement here, and corrects it
+   while nobody has started on it (sql/MY_REQUESTS_PR_MIGRATION.sql):
+     New PR   header button. Requested By is always the login (the server
+              takes it from the session, never from this page); Purchaser is
+              filled from the first item's category (PR-PO Master) and can be
+              changed. Signed with the user's own PIN, like Confirm receipt.
+     Edit PR  only when the server says canEdit: own PR, Pending / Rejected /
+              Hold, no PO, nothing received, and the Purchaser has not saved
+              vendor quotes yet. Saving a Rejected / Hold PR sends it back to
+              the Purchaser as Pending, the same rule as the ERP's Edit PR.
+   The server checks all of it again on save, so a screen left open while the
+   Purchaser started work cannot overwrite that work. An unsent NEW request is
+   kept in this browser (localStorage) so a closed tab does not lose it.
+   PRF holds the open form; the inputs write into it as they change. */
+let PRM = null, PRF = null, ME = null;
+const PR_MAX_ITEMS = 60;
+const normName = s => String(s == null ? '' : s).replace(/\s+/g, ' ').trim().toUpperCase();
+const todayIso = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+const draftKey = () => 'mr_pr_draft:' + ((ME && ME.empCode) || '');
+const blankItem = () => ({ itemId: '', name: '', desc: '', category: '', uom: '', make: '', machine: '', qty: '', grossWeight: '', remarks: '' });
+// Why the open PR cannot be edited, in words (the codes come from mr_pr_edit_why_).
+function editWhyText(pr) {
+  if (pr.editWhy === 'PURCHASER_WORKING' && pr.purchaser) return 'The Purchaser (' + esc(pr.purchaser) + ') has already collected vendor quotes for this request, so it cannot be changed here. Please ask them to send it back to you.';
+  return ERR[pr.editWhy] || 'This request cannot be changed now.';
+}
+
+// Item Master, machines, purchasers and the requester, once per page load.
+async function loadPrMasters() {
+  if (PRM) return { ok: true };
+  const res = await rpc('mr_pr_masters');
+  if (!res.ok) { if (res.error === 'NO_MIGRATION') res.error = 'NO_PR_MIGRATION'; return res; }
+  const d = res.data;
+  // unit-wise (sql/MACHINE_UNIT_MIGRATION.sql): only the machines of this user's unit, plus those with no unit
+  try {
+    const mu = await rpc('machine_units');
+    if (mu.ok && mu.data && mu.data.unit) {
+      const ok = new Set((mu.data.machines || []).filter(m => !m.unit || m.unit === mu.data.unit).map(m => normName(m.label)));
+      d.machines = (d.machines || []).filter(m => ok.has(normName(m)));
+    }
+  } catch (e) { /* every machine, as before */ }
+  d.byName = {}; d.byId = {};
+  (d.items || []).forEach(i => { d.byName[normName(i.name)] = i; d.byId[i.id] = i; });
+  // A machine may be typed as "NAME | NO" or as the bare name, as the server accepts.
+  d.machByKey = {};
+  (d.machines || []).forEach(m => { d.machByKey[normName(m)] = m; const n = normName(String(m).split(' | ')[0]); if (!d.machByKey[n]) d.machByKey[n] = m; });
+  $('pfItemList').innerHTML = (d.items || []).map(i => `<option value="${esc(i.name)}"></option>`).join('');
+  $('pfMachList').innerHTML = (d.machines || []).map(m => `<option value="${esc(m)}"></option>`).join('');
+  $('pfPurch').innerHTML = '<option value="">-- Select Purchaser --</option>' + (d.purchasers || []).map(p => `<option value="${esc(p)}">${esc(p)}</option>`).join('');
+  PRM = d;
+  return { ok: true };
+}
+
+async function openPrForm(reqNo, fresh) {
+  if (!reqNo && SIR_ON && !canNewPr()) return sirOpen();   // STORE ITEM REQUESTS: a new PR is not theirs to raise
+  const pr = reqNo ? DATA.find(p => p.reqNo === reqNo) : null;
+  if (reqNo && !pr) return message('Not found', ERR.NOT_FOUND, true);
+  if (pr && !pr.canEdit) return message('Cannot be changed', pr.editWhy ? editWhyText(pr) : ERR.NO_PR_MIGRATION, true);
+  if (!PRM) message('Opening the form', '<span class="spin"></span> Loading the Item Master…');
+  const r = await loadPrMasters();
+  if (!r.ok) return message('Not available', errText(r), true);
+  closeSheet('msgSheet');
+
+  let note = '', draft = null;
+  if (pr) {
+    PRF = { reqNo: pr.reqNo, requiredBy: pr.requiredBy || '', priority: pr.priority || '', purchaser: normName(pr.purchaser), purchaserAuto: false,
+            notes: pr.notes || '', origRequiredBy: pr.requiredBy || '',
+            items: (pr.editLines || []).map(l => ({ itemId: l.itemId || '', name: l.item || '', desc: l.desc || '', category: l.category || '', uom: l.uom || '',
+              make: l.make || '', machine: l.machine || '', qty: l.qty != null ? String(l.qty) : '', grossWeight: num(l.grossWeight) ? String(l.grossWeight) : '', remarks: l.remarks || '' })) };
+    if (pr.state === 'REJECTED') { const rj = pr.rejection || pr.lastRejection || {}; note = `<div class="note n-bad"><b>Rejected${rj.by ? ' by ' + esc(rj.by) : ''}.</b>${rj.remarks ? ' Reason: “' + esc(rj.remarks) + '”.' : ''} Correct it below; saving sends it again to the Purchaser as a fresh request.</div>`; }
+    else if (pr.hold) note = `<div class="note n-warn"><b>On hold${pr.hold.by ? ' by ' + esc(pr.hold.by) : ''}.</b>${pr.hold.remarks ? ' “' + esc(pr.hold.remarks) + '”.' : ''} Correct it below; saving takes it off hold and sends it back to the Purchaser.</div>`;
+    else note = '<div class="note n-blue">The Purchaser has not started on this request yet, so you can still change it. The Purchaser sees your changes as soon as you save.</div>';
+  } else {
+    if (!fresh) { try { draft = JSON.parse(localStorage.getItem(draftKey()) || 'null'); } catch (e) { draft = null; } }
+    const used = draft && ((draft.items || []).some(i => i.name || i.qty) || draft.notes);
+    PRF = used ? Object.assign({ reqNo: null }, draft, { reqNo: null })
+               : { reqNo: null, requiredBy: '', priority: '', purchaser: '', purchaserAuto: false, notes: '', items: [] };
+    if (used) note = `<div class="note n-blue"><b>Your unsent request${draft.savedAt ? ' from ' + esc(fFull({ d: new Date(draft.savedAt), t: true })) : ''} is back.</b> Carry on, or <button class="lnk" onclick="prStartFresh()">start a fresh one</button>.</div>`;
+  }
+  if (!PRF.items.length) PRF.items.push(blankItem());
+  // A purchaser no longer on the list cannot be saved; leave it to be chosen again.
+  if (PRF.purchaser && !(PRM.purchasers || []).includes(PRF.purchaser)) { note += `<div class="note n-warn">The Purchaser “${esc(PRF.purchaser)}” is not on the list any more. Please choose the Purchaser again.</div>`; PRF.purchaser = ''; }
+  PRF.dirty = false;
+
+  $('pfTitle').textContent = pr ? 'Edit ' + shortNo(pr.reqNo, 'PR') + '  ·  ' + pr.reqNo : 'New Purchase Requirement';
+  $('pfSub').textContent = pr ? [fD(pr.requestDate || pr.createdAt), pr.department].filter(Boolean).join(' · ') : 'The PR number is given when you submit';
+  $('pfNote').innerHTML = note;
+  $('pfReqBy').value = PRF.requiredBy || '';
+  $('pfPurch').value = PRF.purchaser || '';
+  $('pfNotes').value = PRF.notes || '';
+  const me = PRM.me || {};
+  $('pfWho').innerHTML = `${esc(me.name || '')} · ${esc(me.empCode || '')}<span>${esc([me.designation, me.department, me.contact].filter(Boolean).join(' · ') || ' ')}</span>`
+    + (me.inEmployeeMaster ? '' : '<span>Your Emp Code is not in the Employee Master, so your login name is used.</span>');
+  document.querySelectorAll('#prPanel .miss').forEach(e => e.classList.remove('miss'));
+  $('pfErr').textContent = '';
+  const sb = $('pfSubmit'); sb.disabled = false; sb.textContent = pr ? 'Save with my PIN' : 'Submit with my PIN';
+  prPrioSync(); prHint(); prItemsRender();
+  $('prPanel').classList.add('open'); $('prPanel').scrollTop = 0;
+}
+function prStartFresh() { try { localStorage.removeItem(draftKey()); } catch (e) {} openPrForm(null, true); }
+function closePrForm(force) {
+  if (!PRF) { $('prPanel').classList.remove('open'); return; }
+  // A new request is kept as a draft anyway; only unsaved changes to an existing PR are lost.
+  if (!force && PRF.reqNo && PRF.dirty && !confirm('Discard your changes to ' + PRF.reqNo + '?')) return;
+  $('prPanel').classList.remove('open'); PRF = null;
+}
+function prTouch() {
+  if (!PRF) return;
+  PRF.dirty = true;
+  if (!PRF.reqNo) { try { localStorage.setItem(draftKey(), JSON.stringify(Object.assign({}, PRF, { savedAt: Date.now() }))); } catch (e) {} }
+  prTotals();
+}
+function prSet(k, v) { if (PRF) { PRF[k] = v; prTouch(); } }
+function prPrio(p) { prSet('priority', p); $('pfPrio').classList.remove('miss'); prPrioSync(); }
+function prPrioSync() { document.querySelectorAll('#pfPrio button').forEach(b => b.classList.toggle('on', !!PRF && b.dataset.p === PRF.priority)); }
+function prHint() {
+  $('pfPurchHint').textContent = PRF && PRF.purchaserAuto ? 'Filled in from the item\'s category. You can change it.'
+    : 'Chosen from the first item\'s category when it has a Purchaser. You can change it.';
+}
+// Purchaser by category (PR-PO Master): only fills a box nobody has picked by hand.
+function prAutoPurchaser(cat) {
+  if (!PRF || (PRF.purchaser && !PRF.purchaserAuto)) return;
+  const want = (PRM.catPurchaser || {})[normName(cat)];
+  if (!want || !(PRM.purchasers || []).includes(want)) return;
+  PRF.purchaser = want; PRF.purchaserAuto = true;
+  $('pfPurch').value = want; $('pfPurch').classList.remove('miss'); prHint();
+}
+
+function prItemMeta(it, committed) {
+  if (it.itemId) return { cls: '', t: [it.category, it.uom ? 'UOM ' + it.uom : '', it.desc].filter(Boolean).join(' · ') };
+  if (committed && String(it.name || '').trim()) return { cls: 'bad', t: 'Not in the Item Master. Choose an item from the list; new items are added from the Item Master in the ERP.' };
+  return { cls: '', t: '' };
+}
+function prItemsRender() {
+  $('pfItems').innerHTML = PRF.items.map((it, i) => {
+    const m = prItemMeta(it, true);
+    return `<div class="itc">
+      <div class="ih"><b>Item ${i + 1}</b><button type="button" class="rm" onclick="prRemoveItem(${i})">✕ Remove</button></div>
+      <div class="pf" style="padding:0">
+        <label>Item name <i>*</i></label>
+        <input id="pfN${i}" list="pfItemList" autocomplete="off" placeholder="Type to search the Item Master" value="${esc(it.name)}" oninput="prItemName(${i},this.value,false)" onchange="prItemName(${i},this.value,true)">
+        <div class="meta2 ${m.cls}" id="pfM${i}">${esc(m.t)}</div>
+        <label>Machine Name &amp; No. <i>*</i></label>
+        <input id="pfMc${i}" list="pfMachList" autocomplete="off" placeholder="Choose from the Machine Master" value="${esc(it.machine)}" oninput="prItem(${i},'machine',this)">
+        <div class="g2">
+          <div><label>Qty <i>*</i> <span class="muted" id="pfU${i}" style="text-transform:none;letter-spacing:0">${it.uom ? '(' + esc(it.uom) + ')' : ''}</span></label>
+            <input id="pfQ${i}" type="number" min="0" step="any" inputmode="decimal" placeholder="0" value="${esc(it.qty)}" oninput="prItem(${i},'qty',this)"></div>
+          <div><label>Make / brand</label><input id="pfMk${i}" autocomplete="off" placeholder="optional" value="${esc(it.make)}" oninput="prItem(${i},'make',this)"></div>
+        </div>
+        <div class="g2">
+          <div><label>Gross wt. (kg)</label><input type="number" min="0" step="any" inputmode="decimal" placeholder="optional" value="${esc(it.grossWeight)}" oninput="prItem(${i},'grossWeight',this)"></div>
+          <div><label>Item remarks</label><input autocomplete="off" placeholder="optional" value="${esc(it.remarks)}" oninput="prItem(${i},'remarks',this)"></div>
+        </div>
+      </div></div>`;
+  }).join('');
+  prTotals();
+}
+// Item name typed or picked: the master's own spelling, description, category and UOM.
+function prItemName(i, v, committed) {
+  const it = PRF && PRF.items[i]; if (!it) return;
+  const m = PRM.byName[normName(v)];
+  it.name = v;
+  if (m) {
+    Object.assign(it, { itemId: m.id, desc: m.desc || '', category: m.category || '', uom: m.uom || '' });
+    if (committed) { it.name = m.name; $('pfN' + i).value = m.name; }
+    if (!String(it.make || '').trim() && m.make) { it.make = m.make; $('pfMk' + i).value = m.make; }
+    $('pfN' + i).classList.remove('miss');
+    prAutoPurchaser(m.category);
+  } else Object.assign(it, { itemId: '', desc: '', category: '', uom: '' });
+  const meta = prItemMeta(it, committed), el = $('pfM' + i);
+  el.className = 'meta2 ' + meta.cls; el.textContent = meta.t;
+  $('pfU' + i).textContent = it.uom ? '(' + it.uom + ')' : '';
+  prTouch();
+}
+function prItem(i, k, el) { const it = PRF && PRF.items[i]; if (!it) return; it[k] = el.value; el.classList.remove('miss'); prTouch(); }
+function prAddItem(focus) {
+  if (PRF.items.length >= PR_MAX_ITEMS) return $('pfErr').innerHTML = ERR.TOO_MANY_ITEMS;
+  PRF.items.push(blankItem()); prItemsRender(); prTouch();
+  if (focus) { const e = $('pfN' + (PRF.items.length - 1)); if (e) { e.scrollIntoView({ block: 'center', behavior: 'smooth' }); e.focus(); } }
+}
+function prRemoveItem(i) {
+  // The last card is emptied instead, so the form always has one item to fill.
+  if (PRF.items.length <= 1) PRF.items = [blankItem()]; else PRF.items.splice(i, 1);
+  prItemsRender(); prTouch();
+}
+const prFilled = it => String(it.name || '').trim() || num(it.qty) > 0 || String(it.machine || '').trim() || String(it.remarks || '').trim() || num(it.grossWeight) > 0;
+function prTotals() {
+  if (!PRF) return;
+  const f = PRF.items.filter(it => it.itemId && num(it.qty) > 0).length;
+  $('pfTot').innerHTML = `<b>${f}</b> item${f === 1 ? '' : 's'} ready`;
+}
+
+// Checked here first (the server checks the same again), then the PIN.
+function prSubmit() {
+  if (!PRF) return;
+  $('pfErr').textContent = '';
+  const stop = (el, html) => { if (el) { el.classList.add('miss'); try { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); el.focus(); } catch (e) {} } $('pfErr').innerHTML = html; };
+  PRF.requiredBy = $('pfReqBy').value || ''; PRF.purchaser = $('pfPurch').value || ''; PRF.notes = $('pfNotes').value || '';
+  if (!PRF.requiredBy) return stop($('pfReqBy'), ERR.REQUIRED_BY);
+  const floor = PRF.reqNo && PRF.origRequiredBy && PRF.origRequiredBy < todayIso() ? PRF.origRequiredBy : todayIso();
+  if (PRF.requiredBy < floor) return stop($('pfReqBy'), ERR.REQUIRED_BY_PAST);
+  if (!PRF.priority) return stop($('pfPrio'), ERR.PRIORITY);
+  if (!PRF.purchaser) return stop($('pfPurch'), ERR.PURCHASER);
+  const items = [];
+  for (let i = 0; i < PRF.items.length; i++) {
+    const it = PRF.items[i];
+    if (!prFilled(it)) continue;      // an untouched spare card
+    const m = PRM.byId[it.itemId] || PRM.byName[normName(it.name)];
+    if (!m) return stop($('pfN' + i), 'Item ' + (i + 1) + ': ' + ERR_ITEM.ITEM_NOT_FOUND + '.');
+    if (!(num(it.qty) > 0)) return stop($('pfQ' + i), 'Item ' + (i + 1) + ': ' + ERR_ITEM.QTY + '.');
+    const mt = String(it.machine || '').trim();
+    if (!mt) return stop($('pfMc' + i), 'Item ' + (i + 1) + ': ' + ERR_ITEM.MACHINE + '.');
+    // Saved in the Machine Master's own spelling, whatever the case typed.
+    const mm = (PRM.machines || []).length ? PRM.machByKey[normName(mt)] : mt;
+    if (!mm) return stop($('pfMc' + i), 'Item ' + (i + 1) + ': ' + ERR_ITEM.MACHINE_NOT_FOUND + '.');
+    items.push({ itemId: m.id, qty: num(it.qty), machine: mm, make: String(it.make || '').trim().toUpperCase(),
+                 grossWeight: num(it.grossWeight) > 0 ? num(it.grossWeight) : null, remarks: String(it.remarks || '').trim().toUpperCase() });
+  }
+  if (!items.length) return stop($('pfN0'), ERR.NO_ITEMS);
+  if (items.length > PR_MAX_ITEMS) return stop(null, ERR.TOO_MANY_ITEMS);
+  PRF.payload = { requiredBy: PRF.requiredBy, priority: PRF.priority, purchaser: PRF.purchaser, notes: String(PRF.notes || '').trim().toUpperCase(), items };
+  PIN_MODE = 'pr';
+  $('pinSub').textContent = (PRF.reqNo ? 'Save the changes to ' + PRF.reqNo : 'Raise this request') + ` (${items.length} item${items.length === 1 ? '' : 's'}, Purchaser ${PRF.purchaser}). Your own login PIN signs it in your name.`;
+  $('pinIn').value = ''; $('pinErr').textContent = ''; openSheet('pinSheet'); setTimeout(() => $('pinIn').focus(), 50);
+}
+async function submitPr() {
+  if (!PRF || !PRF.payload) return closeSheet('pinSheet');
+  const pin = $('pinIn').value.trim();
+  if (!/^\d{4,8}$/.test(pin)) return $('pinErr').textContent = 'Enter your 4 to 8 digit PIN.';
+  const b = $('pinBtn'); b.disabled = true; b.innerHTML = '<span class="spin"></span> Saving';
+  const res = await rpc('mr_pr_save', { p_pin: pin, p_req_no: PRF.reqNo || null, p_data: PRF.payload });
+  b.disabled = false; b.textContent = 'Submit';
+  if (!res.ok) {
+    if (res.error === 'PIN_INVALID' || res.error === 'TOO_MANY_ATTEMPTS') { $('pinErr').innerHTML = errText(res); $('pinIn').value = ''; return; }
+    if (res.error === 'NO_MIGRATION') res.error = 'NO_PR_MIGRATION';
+    closeSheet('pinSheet'); $('pfErr').innerHTML = errText(res);
+    return message('Not saved', errText(res), true);
+  }
+  closeSheet('pinSheet');
+  const d = res.data, wasEdit = !!PRF.reqNo;
+  if (!wasEdit) { try { localStorage.removeItem(draftKey()); } catch (e) {} }
+  closePrForm(true);
+  await load(false);
+  if (DATA.some(p => p.reqNo === d.reqNo)) openDetail(d.reqNo);
+  message(wasEdit ? 'Changes saved' : 'Request raised',
+    wasEdit ? `<b>${esc(d.reqNo)}</b> is updated${d.reopenedFrom ? ' and sent again to <b>' + esc(d.purchaser) + '</b> as a fresh request' : '; <b>' + esc(d.purchaser) + '</b> sees the changes'}.`
+            : `<b>${esc(d.reqNo)}</b> is raised with ${Number(d.items) || 0} item(s) and has gone to <b>${esc(d.purchaser)}</b>. You can follow it here.`, false);
+}
+
+// The Edit box at the top of a PR's detail, under its status box.
+function editBox(pr) {
+  const btn = (t, cls) => `<button class="btn ${cls || 'edit'} sm" onclick="openPrForm('${esc(pr.reqNo)}')">${t}</button>`;
+  if (pr.canEdit) {
+    if (pr.state === 'REJECTED') return `<div class="note n-blue"><div class="cta"><span><b>Correct it and send it again.</b> It goes back to the Purchaser as a fresh request.</span>${btn('Edit &amp; send again', 'pri')}</div></div>`;
+    if (pr.hold) return `<div class="note n-warn"><div class="cta"><span><b>On hold${pr.hold.by ? ' by ' + esc(pr.hold.by) : ''}.</b>${pr.hold.remarks ? ' “' + esc(pr.hold.remarks) + '”' : ''} Correct it and save; it goes back to the Purchaser.</span>${btn('Edit PR', 'pri')}</div></div>`;
+    return `<div class="note n-blue"><div class="cta"><span>The Purchaser has not started yet, so you can still change this request.</span>${btn('Edit PR')}</div></div>`;
+  }
+  if (pr.editWhy === 'PURCHASER_WORKING') return `<div class="note n-blue" style="font-size:12.5px">${editWhyText(pr)}</div>`;
+  return '';
+}
+// Edits and re-sends on the Tracking line (from pdf_snapshot.requesterEdits).
+function editEvents(pr, add, q) {
+  (pr.edits || []).forEach(ed => {
+    const rj = ed.rejection, hd = ed.hold, bf = ed.before || {};
+    if (rj && rj.at) add(rj.at, 'bad', 'Request rejected', rj.by ? 'by ' + esc(rj.by) : '', q(rj.remarks));
+    if (hd && hd.at) add(hd.at, 'bad', 'Put on hold', hd.by ? 'by ' + esc(hd.by) : '', q(hd.remarks));
+    const was = [(bf.items || []).length + ' item(s)', bf.requiredBy ? 'needed by ' + esc(fD(bf.requiredBy)) : '', bf.priority ? esc(bf.priority) : '', bf.purchaser ? 'Purchaser ' + esc(bf.purchaser) : ''].filter(Boolean).join(' · ');
+    add(ed.at || ed.time, 'me', ed.reopenedFrom ? 'You corrected it and sent it again' : 'You edited the request', 'by ' + esc(ed.by || 'you'),
+      '<span class="muted">Before: ' + was + '</span>' + ((bf.items || []).length ? '<ul class="lst">' + bf.items.map(x => `<li>${esc(x.item || '')}: ${nfmt(x.qty)} ${esc(x.uom || '')}</li>`).join('') + '</ul>' : ''));
+  });
+}
+
+/* ══ STORE ITEM REQUESTS (sql/STORE_ITEM_REQUEST_MIGRATION.sql) ═════════
+   Anyone asks the Store for items in plain words: rows of "what" + "how many" (1-30). Each row reaches the Store
+   Incharge in Task Manager › Store Requests Tasks, who issues it from stock, raises a PR in this person's name (it then
+   shows here like any own PR) or rejects it with a reason. One send = one number SRQ-0001.
+   A NEW PR is only for the Store Incharge / Purchaser / Admin (the server refuses the others: NEW_PR_NOT_ALLOWED);
+   editing an own PR stays for everyone. A server without the migration (mr_sir_list missing) keeps the old page:
+   New PR for all and no Request Items. */
+let SIR = [], SIR_ON = null;   // SIR_ON: null = not known yet, false = server without the migration
+const SIR_NEWPR_ROLES = ['USER_IC_PIN', 'PURCHASER', 'ADMIN_PIN'];
+function canNewPr() { try { return SIR_NEWPR_ROLES.some(r => SARV_GATE.hasRole(r)); } catch (e) { return false; } }
+function sirButtons_() {
+  // not known yet (the list could not be read) = shown: only a server without the migration hides it
+  if ($('sirBtn')) $('sirBtn').style.display = SIR_ON === false ? 'none' : '';
+  if ($('newPrBtn')) $('newPrBtn').style.display = (SIR_ON === false || canNewPr()) ? '' : 'none';
+}
+async function sirLoad_() {
+  const r = await rpc('mr_sir_list');
+  if (r.ok) { SIR = r.data.batches || []; SIR_ON = true; }
+  else if (r.error === 'NO_MIGRATION') { SIR = []; SIR_ON = false; }
+  else if (SIR_ON === null) SIR_ON = true;   // a failed read: the button stays, the old list stays
+}
+const sirItems_ = () => SIR.flatMap(b => (b.items || []).map(it => Object.assign({ batchNo: b.batchNo, at: b.requestedAt }, it)));
+function sirOpenCount() { return sirItems_().filter(it => it.state === 'Open' || it.state === 'PR Raised').length; }
+// What the asker sees for one item: [chip class, label, details html]
+function sirStep_(it) {
+  const iss = (it.issues || []).map(i => `<div class="sir-l">Issued ${nfmt(i.qty)} by ${esc(i.by || 'Store')}${i.at ? ' · ' + esc(fFull(parseAt(i.at))) : ''}${(i.lines || []).length ? ' <span class="muted">(' + i.lines.map(l => esc(l.item) + ' ' + nfmt(l.qty) + ' ' + esc(l.uom || '')).join(', ') + ')</span>' : ''}${i.hasPhoto ? ` <button class="btn edit sm sir-mini" onclick="sirPhoto(${it.id})">Photo</button>` : ''}${i.remarks ? '<div class="muted">' + esc(i.remarks) + '</div>' : ''}</div>`).join('');
+  const prs = (it.prs || []).map(p => `<div class="sir-l">PR <a href="#" onclick="event.preventDefault();sirOpenPr('${esc(p.reqNo)}')">${esc(p.reqNo)}</a> · qty ${nfmt(p.qty)} · ${p.state === 'Received' ? 'material received' : p.state === 'Cancelled' ? 'cancelled' : 'being bought'}</div>`).join('');
+  const why = it.closedNote ? `<div class="sir-l">${it.state === 'Rejected' ? 'Rejected' + (it.decidedBy ? ' by ' + esc(it.decidedBy) : '') + ': ' : 'Reason: '}${esc(it.closedNote)}</div>` : '';
+  if (it.state === 'Withdrawn') return ['c-mut', 'Withdrawn', why];
+  if (it.state === 'Rejected') return ['c-bad', 'Rejected', iss + why];
+  if (it.state === 'Received') return ['c-ok', 'Received', iss + prs];
+  if (it.state === 'PR Raised') return ['c-vio', 'PR raised', iss + prs];
+  if (Number(it.issuedQty) > 0) return ['c-blue', 'Part issued · ' + nfmt(it.balance) + ' to come', iss + prs];
+  if (it.needsRedecide) return ['c-warn', 'Store deciding again', prs + '<div class="sir-l muted">The PR was cancelled; the Store will issue it or raise a new one.</div>'];
+  return ['c-warn', 'Waiting at the Store', ''];
+}
+function sirRender(q) {
+  const words = String(q || '').split(/\s+/).filter(Boolean);
+  const list = SIR.filter(b => !words.length || words.every(w => [b.batchNo, b.unit, ...(b.items || []).map(i => i.text + ' ' + (i.prs || []).map(p => p.reqNo).join(' '))].join(' ').toUpperCase().includes(w)));
+  if (!list.length) {
+    $('list').innerHTML = `<div class="empty">${q ? 'Nothing matches your search.' : 'You have not asked the Store for any item yet.'}${q ? '' : '<div style="margin-top:14px"><button class="btn pri sm" onclick="sirOpen()">Request Items</button></div>'}</div>`;
+    return;
+  }
+  $('list').innerHTML = list.map(b => {
+    const items = b.items || [], open = items.filter(i => i.state === 'Open' || i.state === 'PR Raised').length;
+    return `<div class="card sir-card ${open ? 'act' : ''}">
+      <div class="row"><div class="grow"><div class="prno">${esc(b.batchNo)}</div>
+        <div class="meta">${esc(fFull(parseAt(b.requestedAt)))}${b.unit ? ' · ' + esc(b.unit) : ''} · ${items.length} item(s)</div></div>
+        <span class="chip ${open ? 'c-warn' : 'c-ok'}">${open ? open + ' open' : 'All done'}</span></div>
+      ${items.map(it => { const s = sirStep_(it), can = it.state === 'Open' && !(Number(it.issuedQty) > 0) && !(it.prs || []).length;
+        return `<div class="sir-it"><div class="row"><div class="grow"><b>${esc(it.text)}</b> <span class="muted">× ${nfmt(it.qty)}</span></div><span class="chip ${s[0]}">${esc(s[1])}</span></div>${s[2]}${can ? `<div style="margin-top:6px"><button class="btn ghost sm sir-mini" onclick="sirCancel(${it.id})">Withdraw</button></div>` : ''}</div>`; }).join('')}
+    </div>`;
+  }).join('');
+}
+function sirOpenPr(reqNo) {
+  if (DATA.some(p => p.reqNo === reqNo)) return openDetail(reqNo);
+  message('PR ' + reqNo, 'This purchase request is not in your list yet. Please refresh in a moment.');
+}
+async function sirPhoto(id) {
+  const r = await rpc('mr_sir_photo', { p_request_id: id });
+  $('msgBody').innerHTML = r.ok && (r.data.photos || []).length
+    ? '<h2 style="margin:0 0 10px">Issue photo</h2>' + r.data.photos.map(p => `<img src="${esc(p.image)}" style="max-width:100%;border-radius:10px;margin-bottom:8px" alt="">`).join('')
+    : '<h2 style="margin:0 0 6px">Photo</h2><div class="muted">' + (r.ok ? 'No photo was saved.' : errText(r)) + '</div>';
+  openSheet('msgSheet');
+}
+// Withdraw (only before the Store did anything). prompt() is the iOS dialog of ios-dialog.js.
+async function sirCancel(id) {
+  const it = sirItems_().find(x => x.id === id); if (!it) return;
+  const why = prompt('Why do you withdraw "' + it.text + '"? (at least 3 letters)');
+  if (why == null) return;
+  if (String(why).trim().length < 3) return message('Not withdrawn', ERR.BAD_REASON, true);
+  const r = await rpc('mr_sir_cancel', { p_request_id: id, p_reason: String(why).trim() });
+  if (!r.ok) return message('Not withdrawn', r.error === 'ALREADY_DONE' ? 'The Store has already acted on this item, so it cannot be withdrawn now.' : errText(r), true);
+  await load(false);
+}
+// ── the form ──
+const sirDraftKey = () => 'mr_sir_draft:' + ((ME && ME.empCode) || '');
+function sirRowHtml_(t, q) {
+  return `<div class="sir-row"><input class="sir-t" type="text" maxlength="500" placeholder="Item description / specification" value="${esc(t || '')}" oninput="sirDraft_()">`
+    + `<input class="sir-q" type="number" min="0" step="any" inputmode="decimal" placeholder="Qty" value="${esc(q || '')}" oninput="sirDraft_()">`
+    + `<button type="button" class="sir-x" title="Remove" onclick="sirDelRow(this)">×</button></div>`;
+}
+function sirRows_() { return [...document.querySelectorAll('#sirRows .sir-row')].map(r => ({ t: r.querySelector('.sir-t').value, q: r.querySelector('.sir-q').value })); }
+function sirCount_() { const n = document.querySelectorAll('#sirRows .sir-row').length; $('sirCount').textContent = n + ' of 30'; $('sirTot').textContent = sirRows_().filter(r => r.t.trim()).length + ' item(s)'; }
+function sirDraft_() { try { const rows = sirRows_().filter(r => r.t.trim() || r.q); if (rows.length) localStorage.setItem(sirDraftKey(), JSON.stringify(rows)); else localStorage.removeItem(sirDraftKey()); } catch (e) {} sirCount_(); }
+function sirAddRow(focus, t, q) {
+  const box = $('sirRows'); if (box.children.length >= 30) { $('sirErr').textContent = 'At most 30 items in one request. Send these, then ask for the rest.'; return; }
+  box.insertAdjacentHTML('beforeend', sirRowHtml_(t, q)); sirCount_();
+  if (focus) { const r = box.lastElementChild.querySelector('.sir-t'); try { r.focus(); } catch (e) {} }
+}
+function sirDelRow(b) { const box = $('sirRows'); b.closest('.sir-row').remove(); if (!box.children.length) sirAddRow(false); sirDraft_(); }
+function sirOpen() {
+  $('sirRows').innerHTML = ''; $('sirErr').textContent = '';
+  let rows = []; try { rows = JSON.parse(localStorage.getItem(sirDraftKey()) || '[]') || []; } catch (e) { rows = []; }
+  if (rows.length) rows.slice(0, 30).forEach(r => sirAddRow(false, r.t, r.q)); else sirAddRow(false);
+  $('sirPanel').classList.add('open'); $('sirPanel').scrollTop = 0;
+}
+function sirClose() { $('sirPanel').classList.remove('open'); }
+async function sirSend() {
+  const err = $('sirErr'); err.textContent = '';
+  const rows = sirRows_(), items = [];
+  for (let i = 0; i < rows.length; i++) {
+    const t = rows[i].t.replace(/\s+/g, ' ').trim(), qs = String(rows[i].q).trim();
+    if (!t && !qs) continue;   // an empty row is left out
+    const q = Number(qs);
+    if (t.length < 3) { err.textContent = 'Item ' + (i + 1) + ': write what you need (3 to 500 letters).'; return; }
+    if (!(q > 0) || q > 1000000 || Math.round(q * 1000) !== q * 1000) { err.textContent = 'Item ' + (i + 1) + ': qty must be more than 0 (at most 3 decimals).'; return; }
+    items.push({ text: t, qty: q });
+  }
+  if (!items.length) { err.textContent = 'Write at least one item and its qty.'; return; }
+  const btn = $('sirSendBtn'); btn.disabled = true;
+  const r = await rpc('mr_sir_save', { p_items: items });
+  btn.disabled = false;
+  if (!r.ok) {
+    const m = /^(TEXT|QTY):(\d+)$/.exec(r.error || '');
+    err.innerHTML = m ? 'Item ' + m[2] + ': ' + (m[1] === 'TEXT' ? 'write what you need (3 to 500 letters).' : 'qty must be more than 0 (at most 3 decimals).') : errText(r);
+    return;
+  }
+  try { localStorage.removeItem(sirDraftKey()); } catch (e) {}
+  sirClose();
+  message('Sent to the Store', 'Your request <b>' + esc(r.data.batchNo) + '</b> (' + r.data.count + ' item(s)) is with the Store Incharge. Follow it under <b>Item Requests</b>.');
+  TAB = 'items'; try { sessionStorage.setItem('mr_tab', TAB); } catch (e) {}
+  await load(false);
+}
+/* ══ END STORE ITEM REQUESTS ══ */
+
+/* ── Load / boot ──────────────────────────────────────────────────────── */
+let LOAD_SIG = '';
+/* ON BEHALF: requests whose requester has no app login, for the Store Incharge / Admin (the server decides who gets
+   any; sql/REMINDERS_BEHALF_MIGRATION.sql). Read at most once a minute, the list is heavier than the own one. */
+let BEHALF = [], BEHALF_AT = 0;
+async function loadBehalf(auto) {
+  if (auto && Date.now() - BEHALF_AT < 60000) return BEHALF;
+  const res = await rpc('mr_behalf_list');
+  BEHALF_AT = Date.now();
+  if (res.ok) BEHALF = res.data.requests || [];
+  else if (!auto) BEHALF = [];   // no migration / failed: the own requests work as before
+  return BEHALF;
+}
+const behalfNote = pr => pr && pr.behalf
+  ? `<div class="note n-warn"><b>Aap ${esc((pr.behalfOf || {}).name || 'requester')}${(pr.behalfOf || {}).empCode ? ' (' + esc(pr.behalfOf.empCode) + ')' : ''} ki taraf se kar rahe hain.</b> Unka app login nahi hai. Photo dekh kar hi approve karein; record me aapka naam aur unka naam dono likhe jayenge.</div>`
+  : '';
+// auto = the 5-second data sync: silent, and the list is redrawn only when something changed
+async function load(showSkel, auto) {
+  if (showSkel) $('list').innerHTML = '<div class="skel"></div><div class="skel"></div>';
+  const res = await rpc('mr_my_requests');
+  if (auto && !res.ok) return;   // a failed background read keeps the list on screen
+  const behalf = res.ok ? await loadBehalf(auto) : [];
+  if (!res.ok) { sirButtons_(); $('banner').innerHTML = `<div class="note n-bad">${errText(res)}</div>`; $('list').innerHTML = ''; $('tabs').innerHTML = ''; return; }
+  const own = res.data.requests || [], mine = new Set(own.map(p => p.reqNo));
+  const all = own.concat(behalf.filter(p => !mine.has(p.reqNo)));
+  const fbrSig = await fbrMrLoad_(all);   // FIELD BOY ROUNDS: the rounds of the Field Boy PRs, on each PR as pr.fbr
+  await sirLoad_();                        // STORE ITEM REQUESTS: own sends (Item Requests tab)
+  const sig = JSON.stringify([res.data, behalf, fbrSig, SIR, SIR_ON]);
+  if (auto && sig === LOAD_SIG) return;
+  LOAD_SIG = sig;
+  $('banner').innerHTML = '';
+  DATA = all;
+  confOverlay_();   // a confirmation still being saved stays "Confirmed"
+  ME = res.data.me || null;
+  FBDEC = { req: null, d: {} };   // fresh data, fresh choices (an item may have changed meanwhile)
+  $('who').textContent = (res.data.me.name || '') + ' · ' + (res.data.me.empCode || '');
+  // Open on the tab that has something; "Needs your action" first.
+  if (showSkel === 'boot') { let k = null; try { k = sessionStorage.getItem('mr_tab'); } catch (e) {} TAB = k || (DATA.some(p => (STATE[p.state] || {}).tab === 'action') ? 'action' : 'progress'); }
+  sirButtons_();
+  renderTabs(); renderList();
+}
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { ['msgSheet', 'pinSheet', 'confirmSheet', 'fbItemSheet'].forEach(closeSheet); } });
+
+(async function boot() {
+  USER = await SARV_GATE.boot({ url: SUPABASE_URL, key: SUPABASE_ANON, app: APP_KEY, label: 'Track My Store Request' });
+  try {
+    $('who').textContent = USER.name || '';
+    await load('boot');
+    // A link with #PR/26-27/814 opens that request straight away.
+    const h = decodeURIComponent(location.hash.slice(1)); if (h && DATA.some(p => p.reqNo === h)) openDetail(h);
+  } finally { if (window.sarvSsoPrebootDone) window.sarvSsoPrebootDone(); }
+  /* Data sync every 5 s. Never while a request / the PR form / a sheet is open or a box has the cursor:
+     load() clears the Field Boy choices (FBDEC) and redraws the list, which would undo what is being done. */
+  let autoBusy = false;
+  setInterval(async () => {
+    const a = document.activeElement, typing = a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName);
+    if (autoBusy || Object.keys(CONF_PEND).length || document.visibilityState !== 'visible' || navigator.onLine === false || typing
+      || document.querySelector('.panel.open, .sheet.open')) return;
+    autoBusy = true;
+    try { await load(false, true); } catch (e) { } finally { autoBusy = false; }
+  }, (window.sarvSyncMs ? sarvSyncMs('my_requests', 5000) : 5000));   // SYNC SPEED (Admin Panel › System Health), default 5 s
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && !document.querySelector('.panel.open, .sheet.open')) load(false, true).catch(() => {}); });
+})();
+</script>
+<!-- Floating "← Apps" button (hidden inside iframes / without a session). See app-back.js. -->
+<script src="app-back.js?v=20261203a"></script>
+<!-- Yellow spotlight that follows the mouse (desktop only). See cursor-glow.js. -->
+<script src="cursor-glow.js"></script>
+</body>
+</html>
