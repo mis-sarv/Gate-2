@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<!-- GATE APP (common to Gate-1 and Gate-2, 2026-12-16): one page for both gates; the gate comes from gate-config.js (?g=1 / ?g=2). Edit THIS file directly. --><script src="gate-config.js"></script><script src="offline-sync.js?v=20261207a"></script><script src="sync-button.js?v=20261208a" defer></script><link rel="preconnect" href="https://jdlzgjgxxjkjejkhvdij.supabase.co" crossorigin><link rel="preconnect" href="https://fonts.googleapis.com" crossorigin><link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin><link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<!-- GATE APP (common to Gate-1 and Gate-2, 2026-12-16): one page for both gates; the gate comes from gate-config.js (?g=1 / ?g=2). Edit THIS file directly. --><script src="gate-config.js"></script><script src="offline-sync.js?v=20261223d"></script><script src="sync-button.js?v=20261208a" defer></script><link rel="preconnect" href="https://jdlzgjgxxjkjejkhvdij.supabase.co" crossorigin><link rel="preconnect" href="https://fonts.googleapis.com" crossorigin><link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin><link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, interactive-widget=resizes-content">
@@ -15,7 +15,7 @@
     <!-- QRCode.js for Digital Gate Pass QR Generation -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
     <!-- One login for every app: the launcher session (sso-preboot hides the page until sso-gate has checked it) -->
-    <script src="caps-input.js?v=20261202a"></script><script src="hover-tip.js"></script>
+    <script src="caps-input.js?v=20261202a"></script><script src="hover-tip.js?v=20261223a"></script>
     <script src="gate-entry-core.js"></script>
     <script src="sso-preboot.js"></script>
     <script src="sso-gate-link.js"></script><script src="upload-guard.js?v=20261126a"></script><script src="live-assist.js?v=20261127a" defer></script>
@@ -510,7 +510,7 @@
                     </div>
 
                     <!-- Bill Photo & Item Photo (Compressed & Saved with Preview) -->
-                    <!-- 5B: a Returnable Inward (Repair) has NO Bill Photo (inwApplyRetMode hides #inBillBox / #inBillPrevCell) -->
+                    <!-- 5B: a Returnable Inward (Repair) needs the Bill Photo AND the Item Photo, like every other Inward (2026-12-22) -->
                     <div class="grid grid-cols-2 gap-3">
                         <div id="inBillBox">
                             <label class="block text-[11px] font-bold text-gray-400 uppercase mb-1">Bill Photo *</label>
@@ -3165,7 +3165,7 @@
         const GATE_LAST_SYNC_KEY = gk('gate2_last_sync_v1');   // the last good sync, shown in the header (also after a reload / offline)
         let gateDeleteQueue = readLS(GATE_DELQ_KEY, []);
         if (!Array.isArray(gateDeleteQueue)) gateDeleteQueue = [];
-        let gateRegState_ = { state: 'idle', at: readLS(GATE_LAST_SYNC_KEY, null), err: '' }, gateRegBusy = false, gateRegSoonTimer = null, gateRegTimer = null;
+        let gateRegState_ = { state: 'idle', at: readLS(GATE_LAST_SYNC_KEY, null), err: '' }, gateRegBusy = false, gateRegSoonTimer = null, gateRegTimer = null, gateRegAgain = false;
         const GATE_PHOTO_CACHE = {};   // uid -> { field: dataUrl, _loaded: true } fetched from the server (memory only)
         const GATE_PHOTO_INFLIGHT = {}; // uid -> the call on its way
 
@@ -3353,7 +3353,8 @@
         }
 
         async function gateSync(manual) {
-            if (gateRegBusy) return;
+            // a sync is already running (a pull in flight): do not lose this call, run once more right after it. Before, an entry changed in that moment waited for the next 5-second tick.
+            if (gateRegBusy) { gateRegAgain = true; return; }
             if (!GATE_USER) {
                 gateRegState_ = Object.assign({}, gateRegState_, { state: 'offline' }); gateRegUi();
                 if (manual) showIosBanner('Please log in again', 'error');
@@ -3417,6 +3418,7 @@
                 console.error('[' + GATE_CFG.name + '] sync failed', err);
                 fatal = 'ERR:' + ((err && err.message) || err);
             } finally { gateRegBusy = false; }
+            if (gateRegAgain) { gateRegAgain = false; setTimeout(() => gateSync(false), 250); }
 
             gateRegState_ = fatal === 'NET' ? { state: 'offline', at: gateRegState_.at, err: '' }
                 : fatal === 'NO_MIGRATION' ? { state: 'nomig', at: gateRegState_.at, err: '' }
@@ -3461,8 +3463,8 @@
                     const was = visAprStatus(local);
                     // a row changed here and not sent yet keeps its own data, but the approval belongs to the server
                     // (6E: not for a slip edited here and not sent yet: the server's decision is still the old REJECTED one)
-                    // an Admin's by-pass Out (sql/BYPASS_*.sql, data.bypassOut) wins over this phone's own old unsent copy, which would send the entry back Inside
-                    if (local._dirty && data.bypassOut && data.status === 'OUT' && local.status !== 'OUT') { local._dirty = false; local._photoDirty = false; delete local._err; }
+                    // an Admin's by-pass Out (sql/BYPASS_*.sql, data.bypassOut) or the host's Out from the launcher (data.hostOut) wins over this phone's own old unsent copy, which would send the entry back Inside
+                    if (local._dirty && (data.bypassOut || data.hostOut) && data.status === 'OUT' && local.status !== 'OUT') { local._dirty = false; local._photoDirty = false; delete local._err; }
                     if (local._dirty) { if (data.visApproval && !((Number(local.resubmitNo) || 0) > (Number(data.resubmitNo) || 0))) { local.visApproval = data.visApproval; local.photoKeys = x.photoKeys || local.photoKeys; changed = true; visDecisionNote(local, was); } return; }
                     // the server sends visApproval only while a request exists: a rejected one removed by an edit (6E) leaves here too
                     if (!data.visApproval) delete local.visApproval;
@@ -4466,15 +4468,10 @@
             }
             band.classList.toggle('hidden', !INW_RET);
             if (INW_RET) document.getElementById('inwFormTitle').textContent = 'Returnable Inward (Repair)';
-            // a repaired item comes back on the Store's own Repair Outward: no supplier bill, so no Bill Photo (Item Photo only)
-            ['inBillBox', 'inBillPrevCell'].forEach(id => { const el = document.getElementById(id); if (el) el.classList.toggle('hidden', INW_RET); });
-            ['inItemBox', 'inItemPrevCell'].forEach(id => { const el = document.getElementById(id); if (el) el.classList.toggle('col-span-2', INW_RET); });
-            if (INW_RET && tempPhotos.inBill) {
-                tempPhotos.inBill = null;
-                document.getElementById('inBillLabel').textContent = 'Upload Bill';
-                document.getElementById('inBillPreview').classList.add('hidden');
-                const bi = document.getElementById('inBillPhoto'); if (bi) bi.value = '';
-            }
+            // a returnable (Repair) Inward asks for the Bill Photo and the Item Photo, like every Inward: both boxes always show
+            // (older versions hid the Bill Photo here; make sure nothing stays hidden / widened from a form opened before)
+            ['inBillBox', 'inBillPrevCell'].forEach(id => { const el = document.getElementById(id); if (el) el.classList.remove('hidden'); });
+            ['inItemBox', 'inItemPrevCell'].forEach(id => { const el = document.getElementById(id); if (el) el.classList.remove('col-span-2'); });
             refreshRefNoList();
         }
         // The details of the ticked Repair Outwards (from the list, no server call)
@@ -4753,8 +4750,8 @@
         document.getElementById('formInward').addEventListener('submit', async function(e) {
             e.preventDefault();
             if (gateSaving.IN) return;
-            if (INW_RET ? !tempPhotos.inItem : (!tempPhotos.inBill || !tempPhotos.inItem)) {
-                showIosBanner(INW_RET ? 'The Item Photo is required!' : 'Both the Bill Photo and the Item Photo are required!', 'error');
+            if (!tempPhotos.inBill || !tempPhotos.inItem) {
+                showIosBanner('Both the Bill Photo and the Item Photo are required!', 'error');
                 return;
             }
             // 5B: a returnable inward's party is its Repair Outwards' party (it may be a buyer not in the supplier list)
@@ -6656,7 +6653,7 @@
         function visDecisionNote(e, was) {
             const apr = visApr(e) || {};
             if (was !== 'PENDING' || (apr.status !== 'APPROVED' && apr.status !== 'REJECTED')) return false;
-            showIosBanner(`${e.name}: ${apr.status === 'APPROVED' ? 'approved' : 'rejected'} by ${apr.decidedBy || apr.host}${apr.status === 'APPROVED' && isVisitor(e) ? ' · moved to Existing Visitor' : ''}`, apr.status === 'APPROVED' ? 'success' : 'error');
+            showIosBanner(`${e.name}: ${apr.status === 'APPROVED' ? 'approved' : 'rejected'} by ${apr.decidedBy || apr.host}${apr.status === 'APPROVED' && isVisitor(e) ? ' · moved to Existing Visitor' : apr.status === 'APPROVED' && isSample(e) && !inwDkNeedsTare(e) ? ' · Inward done' : ''}`, apr.status === 'APPROVED' ? 'success' : 'error');
             return true;
         }
         // ── approval poll: gateAutoTick runs it every 5 s on every screen; opening Approval Pending checks at once ──
@@ -6707,6 +6704,7 @@
         // ── badges + whichever visitor list is open ──
         function visRefreshUi() {
             visAutoDone();
+            smpAutoDone();
             const pend = gateEntries.filter(isVisPending), inside = gateEntries.filter(isVisInside);
             const ready = pend.filter(e => visAprStatus(e) === 'APPROVED').length;
             const pb = document.getElementById('visPendBadge'), ib = document.getElementById('visInsideBadge'), mb = document.getElementById('visMainBadge');
@@ -7838,6 +7836,8 @@
             gxOvClose('dkEditOv'); DKE = null;
             renderDkPending(); dkVehicleCheck();
             showIosBanner(`Slip ${e.id} updated${vehChanged ? ' (vehicle ' + from.vehicle + ' → ' + v.veh + ')' : ''}`, 'success');
+            // Packing's Tempo No. list offers only vehicles of Packing › Vehicles: say so when the corrected number is not there (it is saved here and at the server all the same)
+            if (vehChanged) { const opts = dkVehicleOptions(); if (opts.length && !opts.some(o => dkVehKey(o.no) === dkVehKey(v.veh))) setTimeout(() => showIosBanner(`${v.veh} is not in Packing › Vehicles: Packing cannot choose it as the Tempo No. until it is added there`, 'info'), 1800); }
         }
 
         /* EDIT A SUBMITTED ENTRY, ADMIN ONLY (2026-12-14): the pass of ANY entry opened by an Admin login (gateIsAdmin) has an Edit button.
@@ -9546,6 +9546,31 @@
             } finally { SMP_AUTO_BUSY = false; }
         }
         // Approved -> the inward is complete: non-returnable = closed, returnable = waits in Return Pending
+        // the Done · Inward step itself (shared by the button and the automatic one)
+        function smpFinishDone_(e, by) {
+            const now = new Date().toISOString();
+            e.smpDoneAt = now;
+            e.smpDoneBy = by;
+            if (smpReturnable(e)) {
+                e.smpStage = 'RETURN_PENDING';
+                e.host = `Approver: ${e.approver || '-'} • Return Pending`;
+            } else {
+                e.smpStage = 'DONE';
+                e.status = 'CLOSED';
+                e.closedAt = now;
+                e.host = `Approver: ${e.approver || '-'} • Inward Done (Non-Returnable)`;
+            }
+            touchEntry(e);
+        }
+        /* AUTO DONE (2026-12-20): a Sample & Other entry whose approver APPROVED is Done · Inward by itself (as if the guard pressed Done): a Non-Returnable one is closed,
+           a Returnable one goes to Return Pending. Run from visRefreshUi (every sync / approval poll). ONE exception: a slip weighed at In (Dharam Kanta Gross) still needs
+           the guard to type the empty vehicle's Tare (inwDkNeedsTare), so that one stays in Approval Pending for the Done button. */
+        function smpAutoDone() {
+            gateEntries.filter(e => isSmpPending(e) && visAprStatus(e) === 'APPROVED').forEach(e => {
+                if (!isSmpPending(e) || inwDkNeedsTare(e)) return;
+                smpFinishDone_(e, 'AUTO (approved by ' + ((visApr(e) || {}).decidedBy || (visApr(e) || {}).host || 'approver') + ')');
+            });
+        }
         async function smpMarkDone(id) {
             const e = gateEntries.find(x => x.id === id);
             if (!e || !isSmpPending(e)) return;
@@ -9564,19 +9589,7 @@
                 const sum = inwDkSummary(e.dk);
                 e.purpose = /\s*\|\s*DK Slip:[^|•]*/.test(e.purpose || '') ? e.purpose.replace(/\s*\|\s*DK Slip:[^|•]*/, sum) : (e.purpose || '') + sum;
             }
-            const now = new Date().toISOString();
-            e.smpDoneAt = now;
-            e.smpDoneBy = `${appSettings.guardName} (${appSettings.shiftName})`;
-            if (smpReturnable(e)) {
-                e.smpStage = 'RETURN_PENDING';
-                e.host = `Approver: ${e.approver || '-'} • Return Pending`;
-            } else {
-                e.smpStage = 'DONE';
-                e.status = 'CLOSED';
-                e.closedAt = now;
-                e.host = `Approver: ${e.approver || '-'} • Inward Done (Non-Returnable)`;
-            }
-            touchEntry(e);
+            smpFinishDone_(e, `${appSettings.guardName} (${appSettings.shiftName})`);
             showIosBanner(smpReturnable(e) ? `${e.id}: inward done, waiting to go back (Inward Status)` : `${e.id}: inward done and closed`, 'success');
             // pressed in Inward Material › Inward Status: stay there (the card moves to its Return pending part)
             const inStatus = (document.getElementById('view-inwardExisting') || { classList: { contains: () => false } }).classList.contains('active');
@@ -10400,6 +10413,7 @@
             if (r === 'opened') showIosBanner(`Transfer ${no} from ${GATE_OTHER_UNIT}: take the arrival photo and Receive`, 'success');
             else if (r === 'done') showIosBanner(`Transfer ${no} has already been received here`, 'info');
             else if (r === 'offline') showIosBanner(`Transfer ${no}: no internet to read what ${GATE_OTHER_NAME} sent. Try again when the net is back.`, 'error');
+            else if (r === 'notout') showIosBanner(`Transfer ${no}: ${GATE_OTHER_NAME} has NOT marked it OUT yet. It cannot be received here until the vehicle is Out at ${GATE_OTHER_NAME}.`, 'error');
             else showIosBanner(`Transfer ${no} has not been sent by ${GATE_OTHER_NAME} yet (or it is not synced). ${GATE_OTHER_NAME} must press Send to ${GATE_UNIT} first; then scan again.`, 'error');
         }
         const gateIsTransferQr = o => !!o && (isTransferPass({ party: o.p }) || /^TRANSFER$/i.test(String(o.nat || '').trim()));
@@ -10811,7 +10825,7 @@
         })();
     </script>
     <!-- Between Gate-1 and Gate-2 (unit transfer, visitor moving units, vehicle cross-check): shared by both gates -->
-    <script src="gate-link.js?v=20261216a"></script>
+    <script src="gate-link.js?v=20261223a"></script>
     <script src="report-style.js?v=20261217a"></script>
     <script src="gate-reports.js?v=20261217g"></script>
     
