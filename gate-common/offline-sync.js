@@ -77,6 +77,20 @@
   var ls = function (k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } };
   var lsSet = function (k, v) { try { localStorage.setItem(k, v); } catch (e) {} };
   function want(url) { return typeof url === 'string' && url.indexOf(HOST) >= 0 && url.indexOf('/rest/v1/') >= 0; }
+  /* DEVICE ID (2026-12-24, sql/LOGIN_TWO_DEVICES_MIGRATION.sql): one random id per browser / APK, kept in
+     localStorage sarv_device_id and NEVER cleared at logout. Sent as x-sarv-device on every /rest/v1/ request,
+     also before login, so the server counts logins per DEVICE: a login again on the same device replaces its
+     own session, a user may stay logged in on 2 devices, a 3rd device logs out the one used least recently. */
+  var DEV = (function () {
+    var v = ls('sarv_device_id');
+    if (!/^[A-Za-z0-9_-]{8,64}$/.test(v)) {
+      try { var a = new Uint8Array(16); crypto.getRandomValues(a); v = 'd' + Array.prototype.map.call(a, function (x) { return ('0' + x.toString(16)).slice(-2); }).join(''); }
+      catch (e) { v = 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 12); }
+      lsSet('sarv_device_id', v);
+    }
+    return v;
+  })();
+  window.sarvDeviceId = function () { return DEV; };
   /* Storage (uploads / overwrites / deletes / private files, SECURITY PHASE 3): the same header on /storage/v1/,
      never on a public file link (/object/public/: a plain download needs nothing). Its own flag sarv_hdr_st_ok,
      probed the same way (the storage API answers its own CORS). */
@@ -133,9 +147,11 @@
     try {
       var url = typeof input === 'string' ? input : (input && input.url) || '';
       var tok = ls('sarv_sso_token');
-      if (tok && ((ls(K_OK) !== '0' && want(url)) || (ls(K_SOK) === '1' && wantSt(url)))) {
+      var devOn = ls(K_OK) !== '0' && want(url);
+      if ((tok && (devOn || (ls(K_SOK) === '1' && wantSt(url)))) || (devOn && DEV)) {
         var h = new Headers((init && init.headers) || (typeof Request !== 'undefined' && input instanceof Request ? input.headers : undefined));
-        if (!h.has(HDR)) h.set(HDR, tok);
+        if (tok && !h.has(HDR)) h.set(HDR, tok);
+        if (devOn && DEV && !h.has('x-sarv-device')) h.set('x-sarv-device', DEV);
         init = Object.assign({}, init || {}, { headers: h });
       }
     } catch (e) {}
@@ -1412,9 +1428,10 @@
       if (w.__sarvCalcLoading) return;
       w.__sarvCalcLoading = true;
       var s = w.document.createElement('script');
-      s.src = (base || '') + 'calc-pop.js?v=20261222c';
+      s.src = (base || '') + 'calc-pop.js?v=20261224i';
       s.onload = function () { w.__sarvCalcLoading = false; try { w.sarvCalc && w.sarvCalc.toggle(); } catch (e) { } };
-      s.onerror = function () { w.__sarvCalcLoading = false; };
+      // (2026-12-24) say it when the file is missing on the server (F10 "did nothing" after an upload without calc-pop.js)
+      s.onerror = function () { w.__sarvCalcLoading = false; console.warn('[CALC] calc-pop.js could not be loaded from ' + s.src); try { (w.showToast || w.toast || function (m) { w.alert(m); })('Calculator file calc-pop.js is not on the server: upload it.'); } catch (e) { } };
       (w.document.head || w.document.documentElement).appendChild(s);
     } catch (e) { }
   }
